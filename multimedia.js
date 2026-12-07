@@ -53,9 +53,9 @@ function disposeObject(object) {
   });
 }
 
-export async function mountModel(canvas, src, path, localAsset, orbitButton) {
+export async function mountModel(canvas, src, path, localAsset) {
   const model = await loadModel(src, path, localAsset);
-  if (!canvas.isConnected) { disposeObject(model); return () => {}; }
+  if (!canvas.isConnected) { disposeObject(model); return null; }
   const bounds = new Box3().setFromObject(model);
   if (bounds.isEmpty()) { disposeObject(model); throw new Error('Model contains no visible geometry.'); }
   const center = bounds.getCenter(new Vector3());
@@ -74,6 +74,8 @@ export async function mountModel(canvas, src, path, localAsset, orbitButton) {
   camera.position.set(4.6, 3.4, 5.3);
   const controls = new OrbitControls(camera, canvas);
   controls.enablePan = false;
+  controls.minDistance = 2.6;
+  controls.maxDistance = 26;
   controls.enabled = false;
   controls.update();
   const context = canvas.getContext('2d');
@@ -99,19 +101,21 @@ export async function mountModel(canvas, src, path, localAsset, orbitButton) {
   const observer = new ResizeObserver(schedule);
   observer.observe(canvas);
   controls.addEventListener('change', schedule);
-  const switchOrbit = () => {
-    controls.enabled = !controls.enabled;
-    canvas.classList.toggle('orbiting', controls.enabled);
-    orbitButton.setAttribute('aria-pressed', String(controls.enabled));
-    orbitButton.textContent = controls.enabled ? 'Done' : 'Orbit';
-  };
-  orbitButton.addEventListener('click', switchOrbit);
   schedule();
-  return () => {
-    if (queued) cancelAnimationFrame(queued);
-    observer.disconnect();
-    orbitButton.removeEventListener('click', switchOrbit);
-    controls.dispose();
-    disposeObject(model);
+  return {
+    setOrbit(enabled) {
+      controls.enabled = enabled;
+      canvas.classList.toggle('orbiting', enabled);
+    },
+    zoom(inward) {
+      if (inward) controls.dollyIn(0.8);
+      else controls.dollyOut(0.8);
+    },
+    dispose() {
+      if (queued) cancelAnimationFrame(queued);
+      observer.disconnect();
+      controls.dispose();
+      disposeObject(model);
+    },
   };
 }

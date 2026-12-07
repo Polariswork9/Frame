@@ -9,6 +9,8 @@ const marquee = element('marquee');
 const inkPreview = element('ink-preview');
 const boardName = element('board-name');
 const dialog = element('editor');
+const shapeDialog = element('shape-style');
+const videoNoteDialog = element('video-note-editor');
 const videoDialog = element('video-preview');
 const videoSurface = element('video-preview-surface');
 const shelf = element('tool-shelf');
@@ -29,6 +31,11 @@ const redoStack = [];
 let tool = 'select';
 let inkTool = 'pen';
 let shape = 'rectangle';
+let shapeStyle = { stroke: '#d8fa75', width: 3, fill: null, outline: true };
+let styledShape;
+let eraseContext;
+let orbitItem;
+let editedVideoNote;
 let openShelfMenu;
 let shelfDrag;
 let shelfPosition;
@@ -56,6 +63,7 @@ element('paste-key').textContent = modName + ' V';
 const shortcutRows = [
   ['Select / Hand', 'V or Esc / H'],
   ['Pen / Marker / Shape / Text', 'P / M / S / T'],
+  ['Erase strokes and shapes', 'E'],
   ['Select all', modName + ' A'],
   ['Add to selection', 'Shift + click / drag'],
   ['Copy / Paste references', modName + ' C / V'],
@@ -91,11 +99,15 @@ function refreshStatus() {
   boardName.textContent = name;
   document.title = name + ' · Frame';
   element('dirty').hidden = revision === savedRevision;
-  const drawingHint = { pen: 'Draw on the canvas', marker: 'Highlight on the canvas', shape: 'Drag to draw a ' + shape, note: 'Click the canvas to add a note' }[tool];
+  const drawingHint = { pen: 'Draw on the canvas', marker: 'Highlight on the canvas', eraser: 'Drag over drawings to erase',
+    shape: 'Drag to draw a ' + shape, note: 'Click the canvas to add a note' }[tool];
   element('board-status').textContent = drawingHint || (selected.size ? selected.size + ' selected' :
     items.length + (items.length === 1 ? ' reference' : ' references'));
   element('selection-actions').hidden = !selected.size;
-  element('open-loop').hidden = selected.size !== 1 || !isVideo(selected.values().next().value);
+  const single = selected.size === 1 ? selected.values().next().value : null;
+  element('open-loop').hidden = !isVideo(single);
+  element('add-video-note').hidden = !isVideo(single);
+  element('edit-shape-style').hidden = !single?.shape;
   empty.hidden = items.length > 0 || Boolean(drawingHint);
   element('toolbar-media').classList.toggle('ui-btn--primary', empty.hidden);
   element('toolbar-media').classList.toggle('ui-btn--outline', !empty.hidden);
@@ -146,6 +158,8 @@ function restoreHistory(from, to) {
     if (isVideo(item)) {
       applyVideoSize(item, item.videoWidth, item.videoHeight);
       applyRange(item);
+      item.videoNotePopover.hidden = true;
+      renderVideoNotes(item);
     }
     items.push(item);
     renderItem(item);
@@ -164,12 +178,14 @@ function setSelection(next) {
   const former = selected.size === 1 ? selected.values().next().value : null;
   selected = new Set(next);
   const single = selected.size === 1 ? selected.values().next().value : null;
+  if (orbitItem && orbitItem !== single) setModelOrbit(null);
   for (const item of items) {
     item.node.classList.toggle('selected', selected.has(item));
     item.node.classList.toggle('single', selected.size === 1 && selected.has(item));
   }
   if (loopItem && (selected.size !== 1 || !selected.has(loopItem))) closeLoop();
   if (former !== single) {
+    if (former?.videoNotePopover) former.videoNotePopover.hidden = true;
     syncVideoPlayback(former);
     syncVideoPlayback(single);
   }
@@ -177,15 +193,16 @@ function setSelection(next) {
 }
 
 function setTool(next) {
-  if (next === 'pen' || next === 'marker') inkTool = next;
+  if (next !== 'select' && orbitItem) setModelOrbit(null);
+  if (['pen', 'marker', 'eraser'].includes(next)) inkTool = next;
   tool = next;
   board.dataset.tool = tool;
   const inkButton = element('ink-tool');
-  const label = inkTool === 'pen' ? 'Pen' : 'Marker';
+  const label = { pen: 'Pen', marker: 'Marker', eraser: 'Eraser' }[inkTool];
   inkButton.querySelector('span').textContent = label;
-  inkButton.dataset.tip = inkButton.title = inkTool === 'pen' ? 'Pen (P)' : 'Marker (M)';
+  inkButton.dataset.tip = inkButton.title = label + ' (' + label[0] + ')';
   setIcon(inkButton.querySelector('i'), inkTool);
-  for (const option of element('ink-menu').querySelectorAll('[data-action="pen"], [data-action="marker"]')) {
+  for (const option of element('ink-menu').querySelectorAll('[role="group"]:first-child button')) {
     option.setAttribute('aria-checked', String(option.dataset.action === inkTool));
   }
   for (const option of element('shape-menu').querySelectorAll('[data-shape]')) {
@@ -196,7 +213,7 @@ function setTool(next) {
     button.classList.toggle('active', active);
     button.setAttribute('aria-pressed', String(active));
   }
-  if (['pen', 'marker', 'shape', 'note'].includes(tool)) setSelection([]);
+  if (['pen', 'marker', 'eraser', 'shape', 'note'].includes(tool)) setSelection([]);
   else refreshStatus();
 }
 
@@ -336,7 +353,7 @@ function screenPoint(event) {
 }
 
 function startWindowGesture(event) {
-  if (!api.getWindowBounds || event.button !== 2 || event.target.closest('button, #loop-panel, [contenteditable]')) return;
+  if (!api.getWindowBounds || event.button !== 2 || event.target.closest('button, #loop-panel, [contenteditable], .model-canvas.orbiting')) return;
   suppressContextMenu = false;
   windowGesture = {
     pointer: event.pointerId,
@@ -432,16 +449,49 @@ function renderItem(item) {
   }
 }
 
-function drawLine(context, points, color, width) {
-  context.strokeStyle = color;
+function arrowSilhouette([start, tip, upper, , lower]) {
+  const dx = tip[0] - start[0];
+  const dy = tip[1] - start[1];
+  const length = Math.hypot(dx, dy) || 1;
+  const halfWidth = Math.hypot(upper[0] - lower[0], upper[1] - lower[1]) * 0.3;
+  const nx = -dy / length * halfWidth;
+  const ny = dx / length * halfWidth;
+  const base = [(upper[0] + lower[0]) / 2, (upper[1] + lower[1]) / 2];
+  return [[start[0] + nx, start[1] + ny], [base[0] + nx, base[1] + ny], upper, tip, lower,
+    [base[0] - nx, base[1] - ny], [start[0] - nx, start[1] - ny]];
+}
+
+function drawPath(context, points, { stroke, width, fill, outline, shape }) {
+  if (shape === 'arrow' && fill && points.length === 5) points = arrowSilhouette(points);
+  const path = new Path2D();
+  path.moveTo(points[0][0], points[0][1]);
+  for (const [x, y] of points.slice(1)) path.lineTo(x, y);
+  if (points.length === 1) path.lineTo(points[0][0] + 0.01, points[0][1]);
+  if (fill || shape === 'rectangle' || shape === 'ellipse') path.closePath();
+  if (fill) {
+    context.fillStyle = fill;
+    context.fill(path);
+  }
+  if (outline === false) return path;
+  context.strokeStyle = stroke;
   context.lineWidth = width;
   context.lineCap = 'round';
   context.lineJoin = 'round';
-  context.beginPath();
-  context.moveTo(points[0][0], points[0][1]);
-  for (const [x, y] of points.slice(1)) context.lineTo(x, y);
-  if (points.length === 1) context.lineTo(points[0][0] + 0.01, points[0][1]);
-  context.stroke();
+  context.stroke(path);
+  return path;
+}
+
+function legacyShape(points) {
+  if (!points || ![5, 97].includes(points.length)) return null;
+  const same = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 0.000001;
+  if (points.length === 97 && same(points[0], points[96]) &&
+      Math.abs(points[0][1] - points[48][1]) < 0.000001 && Math.abs(points[24][0] - points[72][0]) < 0.000001) return 'ellipse';
+  if (points.length === 5) {
+    const [a, b, c, d, e] = points;
+    if (same(a, e) && a[1] === b[1] && b[0] === c[0] && c[1] === d[1] && d[0] === a[0]) return 'rectangle';
+    if (same(b, d) && !same(a, b) && !same(c, e)) return 'arrow';
+  }
+  return null;
 }
 
 function paintDrawing(item) {
@@ -451,8 +501,9 @@ function paintDrawing(item) {
   canvas.height = Math.max(1, Math.min(3072, Math.ceil(item.height * 2)));
   const context = canvas.getContext('2d');
   context.scale(canvas.width / item.width, canvas.height / item.height);
-  drawLine(context, item.points.map(([x, y]) => [x * item.width, y * item.height]),
-    item.stroke, item.lineWidth * item.width);
+  item.drawingPath = drawPath(context, item.points.map(([x, y]) => [x * item.width, y * item.height]), {
+    stroke: item.stroke, width: item.lineWidth * item.width, fill: item.fill, outline: item.outline, shape: item.shape,
+  });
 }
 
 function showMediaError(item, detail) {
@@ -621,6 +672,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 function removeReference(item) {
+  if (orbitItem === item) setModelOrbit(null);
   item.disposeMedia?.();
   if (isVideo(item)) videoObserver.unobserve(item.node);
   if (usesVideoCanvas(item)) {
@@ -657,6 +709,7 @@ function failVideoCanvas(item, message) {
   const durationChanged = item.duration !== status.duration;
   item.duration = status.duration;
   item.time = status.time;
+  if (durationChanged) videoNoteDurationChanged(item);
   const stopped = status.ended && item.playing;
   if (stopped) setPlayback(item, false);
   if (loopItem === item) {
@@ -755,6 +808,7 @@ function addItem(data, position, id = ++nextID) {
     media.className = 'note-body';
     media.textContent = item.path;
   } else if (item.type === 'drawing') {
+    if (item.shape === undefined) item.shape = legacyShape(item.points);
     paintDrawing(item);
   } else if (item.type === 'audio') {
     mountAudio(item);
@@ -803,6 +857,7 @@ function addItem(data, position, id = ++nextID) {
         item.duration = media.duration;
         if (media.audioTracks && !media.audioTracks.length) item.soundButton.hidden = true;
         applyVideoSize(item, media.videoWidth, media.videoHeight);
+        videoNoteDurationChanged(item);
         if (loopItem === item) refreshLoop();
       });
       media.addEventListener('resize', () => applyVideoSize(item, media.videoWidth, media.videoHeight));
@@ -824,6 +879,7 @@ function addItem(data, position, id = ++nextID) {
   }
   if (item.type === 'audio' || isVideo(item)) mountSoundButton(item);
   if (isVideo(item)) {
+    mountVideoNotes(item, data.videoNotes);
     videoObserver.observe(node);
     node.addEventListener('pointerenter', event => {
       if (event.pointerType === 'touch') return;
@@ -839,8 +895,10 @@ function addItem(data, position, id = ++nextID) {
   return item;
 }
 function referenceSnapshot(item) {
-  const { type, path, x, y, width, height, points, stroke, lineWidth, opacity, loopPairs, activeLoopPair, loopEnabled } = item;
-  return { type, path, x, y, width, height, points, stroke, lineWidth, opacity, loopPairs, activeLoopPair, loopEnabled };
+  const { type, path, x, y, width, height, points, stroke, lineWidth, opacity, shape, fill, outline,
+    loopPairs, activeLoopPair, loopEnabled, videoNotes } = item;
+  return { type, path, x, y, width, height, points, stroke, lineWidth, opacity, shape, fill, outline,
+    loopPairs, activeLoopPair, loopEnabled, videoNotes };
 }
 
 function fileOpenButton(item) {
@@ -947,20 +1005,61 @@ function mountFileCard(item) {
 
 function mountModelCard(item) {
   item.media.className = 'model-canvas';
+  const actions = document.createElement('div');
+  actions.className = 'model-actions';
+  actions.setAttribute('role', 'group');
+  actions.setAttribute('aria-label', 'Model view');
+  actions.hidden = true;
   const orbit = document.createElement('button');
   orbit.className = 'ui-btn ui-btn--sm ui-btn--default button model-orbit';
   orbit.textContent = 'Orbit';
   orbit.setAttribute('aria-pressed', 'false');
-  orbit.hidden = true;
-  item.node.append(orbit);
-  import('./multimedia.js').then(module => module.mountModel(item.media, item.src, item.path, api.localAsset, orbit))
-    .then(dispose => {
-      if (!item.node.isConnected) { dispose(); return; }
-      item.disposeMedia = dispose;
-      orbit.hidden = false;
+  const zoomControls = document.createElement('div');
+  zoomControls.className = 'model-zoom';
+  zoomControls.hidden = true;
+  actions.append(zoomControls, orbit);
+  item.node.append(actions);
+  import('./multimedia.js').then(module => module.mountModel(item.media, item.src, item.path, api.localAsset))
+    .then(model => {
+      if (!model || !item.node.isConnected) { model?.dispose(); return; }
+      item.disposeMedia = model.dispose;
+      item.setOrbit = enabled => {
+        model.setOrbit(enabled);
+        orbit.setAttribute('aria-pressed', String(enabled));
+        orbit.textContent = enabled ? 'Done' : 'Orbit';
+        zoomControls.hidden = !enabled;
+      };
+      orbit.addEventListener('click', () => {
+        if (orbitItem === item) setModelOrbit(null);
+        else {
+          setTool('select');
+          setSelection([item]);
+          setModelOrbit(item);
+        }
+      });
+      for (const direction of ['out', 'in']) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'ui-btn ui-btn--sm ui-btn--icon ui-btn--default';
+        button.title = 'Zoom model ' + direction;
+        button.setAttribute('aria-label', button.title);
+        const icon = document.createElement('i');
+        setIcon(icon, 'zoom-' + direction);
+        button.append(icon);
+        button.addEventListener('click', () => model.zoom(direction === 'in'));
+        zoomControls.append(button);
+      }
+      actions.hidden = false;
     }).catch(() => {
       if (item.node.isConnected) showMediaError(item, 'This model or a linked asset could not be loaded.');
     });
+}
+
+function setModelOrbit(item) {
+  if (orbitItem === item) return;
+  orbitItem?.setOrbit(false);
+  orbitItem = item;
+  orbitItem?.setOrbit(true);
 }
 
 function sceneSnapshot() {
@@ -1099,8 +1198,8 @@ function updateMarquee(start, position, base) {
 function startDrawing(point) {
   const ratio = window.devicePixelRatio;
   const marker = tool === 'marker';
-  const width = marker ? 16 : 3;
   const opacity = marker ? 0.38 : 1;
+  const style = tool === 'shape' ? { ...shapeStyle, shape } : { stroke: ink, width: (marker ? 16 : 3) / view.scale, shape: null };
   inkPreview.width = Math.max(1, Math.round(board.clientWidth * ratio));
   inkPreview.height = Math.max(1, Math.round(board.clientHeight * ratio));
   inkPreview.style.opacity = opacity;
@@ -1108,8 +1207,8 @@ function startDrawing(point) {
   const context = inkPreview.getContext('2d');
   context.scale(ratio, ratio);
   const points = [[point.x, point.y]];
-  if (tool !== 'shape') drawLine(context, points, ink, width);
-  return { context, points, width, opacity, stroke: ink, shape };
+  if (tool !== 'shape') drawPath(context, points, { ...style, width: style.width * view.scale });
+  return { context, points, opacity, style };
 }
 
 function shapePoints(kind, start, end) {
@@ -1132,24 +1231,61 @@ function shapePoints(kind, start, end) {
   return [[start.x, start.y], [end.x, start.y], [end.x, end.y], [start.x, end.y], [start.x, start.y]];
 }
 
-function finishDrawing(points, { stroke, width, opacity }) {
-  const before = historyState();
-  const bounds = boundsOf(points.map(([x, y]) => ({ x, y, width: 0, height: 0 })));
+function drawingGeometry(points, { width, fill, outline, shape }) {
+  const visiblePoints = shape === 'arrow' && fill && points.length === 5 ? arrowSilhouette(points) : points;
+  const bounds = boundsOf(visiblePoints.map(([x, y]) => ({ x, y, width: 0, height: 0 })));
   const padding = Math.ceil(width / 2) + 2;
-  const start = worldPoint({ x: bounds.left - padding, y: bounds.top - padding });
-  const screenWidth = bounds.right - bounds.left + padding * 2;
-  const screenHeight = bounds.bottom - bounds.top + padding * 2;
+  const x = bounds.left - padding;
+  const y = bounds.top - padding;
+  const boxWidth = bounds.right - bounds.left + padding * 2;
+  const boxHeight = bounds.bottom - bounds.top + padding * 2;
+  return { x, y, width: boxWidth, height: boxHeight, lineWidth: width / boxWidth, shape, fill, outline,
+    points: points.map(([px, py]) => [(px - x) / boxWidth, (py - y) / boxHeight]),
+  };
+}
+
+function finishDrawing(points, { style, opacity }) {
+  const before = historyState();
+  const projected = points.map(([x, y]) => {
+    const point = worldPoint({ x, y });
+    return [point.x, point.y];
+  });
   addItem({
-    type: 'drawing', name: 'Drawing', x: start.x, y: start.y,
-    width: screenWidth / view.scale, height: screenHeight / view.scale,
-    stroke, opacity, lineWidth: width / screenWidth,
-    points: points.map(([x, y]) => [(x - bounds.left + padding) / screenWidth, (y - bounds.top + padding) / screenHeight]),
+    type: 'drawing', name: 'Drawing', stroke: style.stroke, opacity, ...drawingGeometry(projected, style),
   });
   changed(before);
 }
 
+function eraseBetween(start, end) {
+  const a = worldPoint(start);
+  const b = worldPoint(end);
+  const radius = 8 / view.scale;
+  const steps = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / radius));
+  const ctx = eraseContext ??= document.createElement('canvas').getContext('2d');
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  for (let index = items.length - 1; index >= 0; index--) {
+    const item = items[index];
+    if (!item.drawingPath || Math.max(a.x, b.x) < item.x - radius || Math.min(a.x, b.x) > item.x + item.width + radius ||
+        Math.max(a.y, b.y) < item.y - radius || Math.min(a.y, b.y) > item.y + item.height + radius) continue;
+    ctx.lineWidth = item.lineWidth * item.width + radius * 2;
+    for (let step = 0; step <= steps; step++) {
+      const x = a.x + (b.x - a.x) * step / steps - item.x;
+      const y = a.y + (b.y - a.y) * step / steps - item.y;
+      if ((item.fill && ctx.isPointInPath(item.drawingPath, x, y)) ||
+          (item.outline !== false && ctx.isPointInStroke(item.drawingPath, x, y))) {
+        removeReference(item);
+        items.splice(index, 1);
+        gesture.erased = true;
+        break;
+      }
+    }
+  }
+  gesture.lastPoint = end;
+}
+
 board.addEventListener('pointerdown', event => {
-  if (event.target.closest('button, #loop-panel, .tool-shelf, .board-actions, [contenteditable], .audio-controls, .model-canvas.orbiting') || ![0, 1].includes(event.button) || gesture) return;
+  if (event.target.closest('button, #loop-panel, .tool-shelf, .board-actions, [contenteditable], .audio-controls, .model-canvas.orbiting, .video-note-popover') || ![0, 1].includes(event.button) || gesture) return;
   if (editingNote) finishNote();
   board.focus({ preventScroll: true });
   const point = screenPoint(event);
@@ -1173,6 +1309,8 @@ board.addEventListener('pointerdown', event => {
     kind = 'ink';
   } else if (tool === 'shape') {
     kind = 'shape';
+  } else if (tool === 'eraser') {
+    kind = 'erase';
   } else if (item && corner && selected.size === 1) {
     kind = 'resize';
   } else if (item) {
@@ -1186,9 +1324,10 @@ board.addEventListener('pointerdown', event => {
   gesture = {
     kind, corner, pointer: event.pointerId, start: point, item, additive, base, positions,
     viewX: view.x, viewY: view.y, viewScale: view.scale, moved: false,
-    before: ['move', 'resize'].includes(kind) ? historyState() : null,
+    before: ['move', 'resize', 'erase'].includes(kind) ? historyState() : null,
   };
   if (kind === 'ink' || kind === 'shape') Object.assign(gesture, startDrawing(point));
+  if (kind === 'erase') eraseBetween(point, point);
   board.setPointerCapture(event.pointerId);
   event.preventDefault();
 });
@@ -1204,13 +1343,17 @@ board.addEventListener('pointermove', event => {
     if (Math.hypot(point.x - lastPoint[0], point.y - lastPoint[1]) >= 1) {
       const nextPoint = [point.x, point.y];
       gesture.points.push(nextPoint);
-      drawLine(gesture.context, [lastPoint, nextPoint], gesture.stroke, gesture.width);
+      const style = gesture.style;
+      drawPath(gesture.context, [lastPoint, nextPoint], { ...style, width: style.width * view.scale });
     }
+  } else if (gesture.kind === 'erase') {
+    eraseBetween(gesture.lastPoint, point);
   } else if (!gesture.moved) {
     return;
   } else if (gesture.kind === 'shape') {
     gesture.context.clearRect(0, 0, board.clientWidth, board.clientHeight);
-    drawLine(gesture.context, shapePoints(gesture.shape, gesture.start, point), gesture.stroke, gesture.width);
+    const style = gesture.style;
+    drawPath(gesture.context, shapePoints(style.shape, gesture.start, point), { ...style, width: style.width * view.scale });
   } else if (gesture.kind === 'zoom-drag') {
     Object.assign(view, { x: gesture.viewX, y: gesture.viewY, scale: gesture.viewScale });
     zoom(gesture.viewScale * Math.exp(dx * .008), gesture.start);
@@ -1248,6 +1391,7 @@ function finishGesture(event) {
   if (!gesture || gesture.pointer !== event.pointerId) return;
   if (event.type === 'lostpointercapture' && (event.target !== board || board.hasPointerCapture(event.pointerId))) return;
   const completed = gesture;
+  if (completed.kind === 'erase' && event.type === 'pointerup') eraseBetween(completed.lastPoint, screenPoint(event));
   gesture = null;
   board.classList.remove('panning', 'zooming');
   marquee.hidden = true;
@@ -1257,23 +1401,29 @@ function finishGesture(event) {
     const end = screenPoint(event);
     if (completed.kind === 'shape') {
       if (Math.hypot(end.x - completed.start.x, end.y - completed.start.y) >= 3) {
-        finishDrawing(shapePoints(completed.shape, completed.start, end), completed);
+        finishDrawing(shapePoints(completed.style.shape, completed.start, end), completed);
       }
     } else {
       if (Math.hypot(end.x - completed.points.at(-1)[0], end.y - completed.points.at(-1)[1]) >= 1) completed.points.push([end.x, end.y]);
       finishDrawing(completed.points, completed);
     }
+  } else if (completed.kind === 'erase') {
+    if (completed.erased) {
+      items.forEach((item, index) => { item.node.style.zIndex = index; });
+      changed(completed.before);
+    }
   } else if (completed.kind === 'move' && !completed.moved) {
     setSelection(completed.additive ? toggleSelected(completed.item, completed.base) : [completed.item]);
   } else if (completed.moved && completed.before) {
     if (completed.kind === 'resize' && completed.item.type === 'drawing') paintDrawing(completed.item);
+    if (completed.kind === 'resize' && isVideo(completed.item)) renderVideoNotes(completed.item);
     changed(completed.before);
   }
 }
 for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) board.addEventListener(type, finishGesture);
 
 board.addEventListener('wheel', event => {
-  if (event.target.closest('#loop-panel, .tool-shelf, .board-actions')) return;
+  if (event.target.closest('#loop-panel, .tool-shelf, .board-actions, .model-canvas.orbiting, .model-actions, .video-note-popover')) return;
   event.preventDefault();
   if (gesture) return;
   const delta = event.deltaY * (event.deltaMode ? 14 : 1);
@@ -1284,7 +1434,9 @@ let lastClickItem;
 let lastClickAt = 0;
 board.addEventListener('pointerup', event => {
   if (event.button !== 0 || tool !== 'select' || event.shiftKey || event.ctrlKey || event.metaKey) return;
-  const item = document.elementFromPoint(event.clientX, event.clientY)?.closest('.reference')?.reference;
+  const target = document.elementFromPoint(event.clientX, event.clientY);
+  if (target?.closest('button, .video-note-popover, .model-canvas.orbiting')) return;
+  const item = target?.closest('.reference')?.reference;
   if (!item || selected.size !== 1 || !selected.has(item)) return;
   if (lastClickItem === item && performance.now() - lastClickAt < 340) {
     if (item.videoFailed) showVideoPreview(item);
@@ -1303,7 +1455,7 @@ board.addEventListener('contextmenu', event => {
     event.preventDefault();
     return;
   }
-  if (event.target.closest('#loop-panel, [contenteditable]')) return;
+  if (event.target.closest('#loop-panel, [contenteditable], .model-canvas.orbiting, .model-actions')) return;
   const item = event.target.closest('.reference')?.reference;
   if (item && !selected.has(item)) setSelection([item]);
   const single = selected.size === 1 ? [...selected][0] : null;
@@ -1345,6 +1497,7 @@ playerOrigin.then(origin => {
       const durationChanged = item.duration !== duration;
       item.duration = duration;
       item.time = time;
+      if (durationChanged) videoNoteDurationChanged(item);
       if (loopItem === item) {
         if (durationChanged) refreshLoop();
         else refreshPlayhead();
@@ -1410,7 +1563,7 @@ function refreshLoop() {
   element('loop-toggle').setAttribute('aria-pressed', String(item.loopEnabled));
   if (available) slider.noUiSlider.enable();
   else slider.noUiSlider.disable();
-  for (const control of [scrub, startField, endField, ...loopPanel.querySelectorAll('[data-action^="loop-set-"], [data-action="loop-replay"]')]) {
+  for (const control of [scrub, startField, endField, element('loop-add-note'), ...loopPanel.querySelectorAll('[data-action^="loop-set-"], [data-action="loop-replay"]')]) {
     control.disabled = !available;
   }
   const [start, end] = rangeOf(item).map(percent => available ? timeLabel(item.duration * percent / 100) : '');
@@ -1436,6 +1589,105 @@ function seekVideo(item, percent) {
   else if (item.type === 'youtube') sendPlayer(item, 'seek', percent);
   else item.media.currentTime = item.time;
   if (loopItem === item) refreshPlayhead();
+}
+
+function mountVideoNotes(item, entries) {
+  item.videoNotes = Array.isArray(entries) ? entries.flatMap(note => {
+    if (!Number.isFinite(note?.time) || note.time < 0 || typeof note.text !== 'string' || !note.text.trim()) return [];
+    return [{ id: typeof note.id === 'string' ? note.id : crypto.randomUUID(), time: note.time, text: note.text.slice(0, 1000) }];
+  }).sort((a, b) => a.time - b.time) : [];
+  item.videoNoteTrack = document.createElement('div');
+  item.videoNoteTrack.className = 'video-note-track';
+  item.videoNoteTrack.setAttribute('role', 'group');
+  item.videoNoteTrack.setAttribute('aria-label', 'Video notes');
+  item.videoNotePopover = document.createElement('div');
+  item.videoNotePopover.className = 'ui-popup video-note-popover';
+  item.videoNotePopover.hidden = true;
+  item.node.append(item.videoNoteTrack, item.videoNotePopover);
+  renderVideoNotes(item);
+}
+
+function renderVideoNotes(item) {
+  const track = item.videoNoteTrack;
+  track.hidden = !item.videoNotes.length;
+  track.replaceChildren();
+  const duration = hasDuration(item) ? item.duration : Math.max(1, item.videoNotes.at(-1)?.time ?? 0);
+  const groups = [];
+  const minSpacing = 17 / Math.max(item.width - 16, 1);
+  for (const note of item.videoNotes) {
+    const position = clamp(note.time / duration, 0, 1);
+    const previous = groups.at(-1);
+    if (previous && position - previous.position < minSpacing) previous.notes.push(note);
+    else groups.push({ position, notes: [note] });
+  }
+  for (const group of groups) {
+    const marker = document.createElement('button');
+    marker.type = 'button';
+    marker.className = 'video-note-marker';
+    marker.style.left = group.position * 100 + '%';
+    marker.title = group.notes.length === 1 ? timeLabel(group.notes[0].time) + ' · ' + group.notes[0].text.slice(0, 150) :
+      group.notes.length + ' notes near ' + timeLabel(group.notes[0].time);
+    marker.setAttribute('aria-label', marker.title);
+    if (group.notes.length > 1) marker.textContent = group.notes.length;
+    marker.addEventListener('click', () => openVideoNotes(item, group.notes));
+    track.append(marker);
+  }
+}
+
+function videoNoteDurationChanged(item) {
+  renderVideoNotes(item);
+  if (Number.isFinite(item.pendingNoteTime) && hasDuration(item)) {
+    seekVideo(item, Math.min(100, item.pendingNoteTime / item.duration * 100));
+    delete item.pendingNoteTime;
+  }
+}
+
+function openVideoNotes(item, notes) {
+  setPlayback(item, false);
+  setTool('select');
+  setSelection([item]);
+  const popover = item.videoNotePopover;
+  popover.replaceChildren();
+  const header = document.createElement('div');
+  header.className = 'video-note-row';
+  const title = document.createElement('strong');
+  title.textContent = notes.length === 1 ? timeLabel(notes[0].time) : notes.length + ' notes';
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.className = 'ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost';
+  close.setAttribute('aria-label', 'Close note');
+  const icon = document.createElement('i');
+  setIcon(icon, 'close');
+  close.append(icon);
+  close.addEventListener('click', () => { popover.hidden = true; });
+  header.append(title, close);
+  popover.append(header);
+  if (notes.length === 1) {
+    const note = notes[0];
+    item.pendingNoteTime = note.time;
+    if (hasDuration(item)) {
+      seekVideo(item, Math.min(100, note.time / item.duration * 100));
+      delete item.pendingNoteTime;
+    }
+    const content = document.createElement('p');
+    content.textContent = note.text;
+    const edit = document.createElement('button');
+    edit.type = 'button';
+    edit.className = 'ui-btn ui-btn--sm ui-btn--ghost';
+    edit.textContent = 'Edit note';
+    edit.addEventListener('click', () => showVideoNoteEditor(item, note));
+    popover.append(content, edit);
+  } else {
+    for (const note of notes) {
+      const option = document.createElement('button');
+      option.type = 'button';
+      option.className = 'ui-menu-item';
+      option.textContent = timeLabel(note.time) + ' · ' + note.text.slice(0, 80);
+      option.addEventListener('click', () => openVideoNotes(item, [note]));
+      popover.append(option);
+    }
+  }
+  popover.hidden = false;
 }
 
 function applyRange(item) {
@@ -1550,6 +1802,90 @@ function showLinkEditor() {
   dialog.showModal();
   element('link-value').focus();
 }
+
+function showShapeStyle(item = null) {
+  styledShape = item;
+  const style = item ? { stroke: item.stroke, width: item.lineWidth * item.width, fill: item.fill, outline: item.outline !== false } : shapeStyle;
+  element('shape-style-title').textContent = item ? 'Edit shape style' : 'New shape style';
+  element('shape-fill-on').checked = Boolean(style.fill);
+  element('shape-fill-color').value = style.fill || '#d8fa75';
+  element('shape-outline-on').checked = style.outline;
+  element('shape-stroke-color').value = style.stroke;
+  element('shape-stroke-width').value = clamp(Number(style.width.toFixed(2)), 0.5, 64);
+  element('shape-style-error').hidden = true;
+  shapeDialog.showModal();
+}
+
+element('shape-style-form').addEventListener('submit', event => {
+  event.preventDefault();
+  const style = {
+    fill: element('shape-fill-on').checked ? element('shape-fill-color').value : null,
+    outline: element('shape-outline-on').checked,
+    stroke: element('shape-stroke-color').value,
+    width: element('shape-stroke-width').valueAsNumber,
+  };
+  if (!style.fill && !style.outline) {
+    element('shape-style-error').hidden = false;
+    return;
+  }
+  const item = styledShape;
+  if (item && items.includes(item)) {
+    const before = historyState();
+    const points = item.points.map(([x, y]) => [item.x + x * item.width, item.y + y * item.height]);
+    Object.assign(item, drawingGeometry(points, { ...style, shape: item.shape }), { stroke: style.stroke });
+    paintDrawing(item);
+    renderItem(item);
+    changed(before);
+  } else if (!item) {
+    shapeStyle = style;
+    setTool('shape');
+  }
+  shapeDialog.close();
+});
+shapeDialog.addEventListener('close', () => { if (!shapeDialog.open) styledShape = null; });
+
+function showVideoNoteEditor(item, note = null) {
+  if (!hasDuration(item)) {
+    toast('Wait for the video duration before adding a note.');
+    return;
+  }
+  setPlayback(item, false);
+  editedVideoNote = { item, note };
+  element('video-note-title').textContent = note ? 'Edit video note' : 'Add video note';
+  element('video-note-time').value = timeLabel(note?.time ?? item.time);
+  element('video-note-text').value = note?.text || '';
+  element('delete-video-note').hidden = !note;
+  element('video-note-error').hidden = true;
+  videoNoteDialog.showModal();
+  element('video-note-text').focus();
+}
+
+function updateVideoNotes(item, notes) {
+  const before = historyState();
+  item.videoNotes = notes.sort((a, b) => a.time - b.time);
+  item.videoNotePopover.hidden = true;
+  renderVideoNotes(item);
+  changed(before);
+}
+
+element('video-note-form').addEventListener('submit', event => {
+  event.preventDefault();
+  if (!editedVideoNote) return;
+  const { item, note } = editedVideoNote;
+  const time = parseTime(element('video-note-time').value);
+  const text = element('video-note-text').value.trim();
+  if (!text || !Number.isFinite(time) || time > item.duration + 0.05) {
+    const message = element('video-note-error');
+    message.textContent = !text ? 'Enter a note.' : 'Enter a time between 0:00 and ' + timeLabel(item.duration) + '.';
+    message.hidden = false;
+    return;
+  }
+  const saved = { id: note?.id ?? crypto.randomUUID(), time: Math.min(time, item.duration), text };
+  updateVideoNotes(item, [...item.videoNotes.filter(entry => entry.id !== saved.id), saved]);
+  videoNoteDialog.close();
+  openVideoNotes(item, [saved]);
+});
+videoNoteDialog.addEventListener('close', () => { if (!videoNoteDialog.open) editedVideoNote = null; });
 
 function noteHeight(item, text) {
   const lineCount = text.split('\n').reduce((count, line) => count + Math.max(1, Math.ceil(line.length / 23)), 0);
@@ -1694,18 +2030,28 @@ async function run(action, value) {
       case 'duplicate': cloneGroup(items.filter(item => selected.has(item)), 24); break;
       case 'select-all': setSelection(items); break;
       case 'delete': deleteSelection(); break;
-      case 'select': case 'hand': case 'pen': case 'marker': setTool(action); break;
+      case 'select': case 'hand': case 'pen': case 'marker': case 'eraser': setTool(action); break;
       case 'note': setTool(tool === 'note' ? 'select' : 'note'); break;
       case 'ink-tool': setTool(tool === inkTool ? 'select' : inkTool); break;
       case 'shape-tool': setTool(tool === 'shape' ? 'select' : 'shape'); break;
       case 'shape': shape = value; setTool('shape'); break;
+      case 'shape-defaults': showShapeStyle(); break;
+      case 'shape-edit': if (single?.shape) showShapeStyle(single); break;
+      case 'video-note-new': if (isVideo(single)) showVideoNoteEditor(single); break;
+      case 'video-note-delete':
+        if (editedVideoNote?.note) {
+          const { item, note } = editedVideoNote;
+          updateVideoNotes(item, item.videoNotes.filter(entry => entry.id !== note.id));
+          videoNoteDialog.close();
+        }
+        break;
       case 'tool-menu': toggleShelfMenu(value); break;
       case 'color':
         ink = value;
         for (const button of document.querySelectorAll('[data-color]')) {
           button.setAttribute('aria-checked', String(button.dataset.color === ink));
         }
-        setTool(['shape', 'marker'].includes(tool) ? tool : inkTool);
+        setTool(inkTool === 'eraser' ? 'pen' : inkTool);
         break;
       case 'fit': fit(); break;
       case 'zoom-in': zoom(view.scale * 1.25); break;
@@ -1766,7 +2112,7 @@ const modifierActions = {
   a: 'select-all', c: 'copy', d: 'duplicate', v: 'paste',
   l: 'open', n: 'new', o: 'open', s: 'save', w: 'close', f: 'maximize', m: 'minimize', h: 'help', z: 'undo', y: 'redo',
 };
-const keyActions = { v: 'select', h: 'hand', p: 'pen', m: 'marker', s: 'shape-tool', t: 'note', f: 'fit', i: 'loop-set-start', o: 'loop-set-end', delete: 'delete', backspace: 'delete', '+': 'zoom-in', '=': 'zoom-in', '-': 'zoom-out', '0': 'zoom-reset' };
+const keyActions = { v: 'select', h: 'hand', p: 'pen', m: 'marker', e: 'eraser', s: 'shape-tool', t: 'note', f: 'fit', i: 'loop-set-start', o: 'loop-set-end', delete: 'delete', backspace: 'delete', '+': 'zoom-in', '=': 'zoom-in', '-': 'zoom-out', '0': 'zoom-reset' };
 const shiftedActions = { s: 'save-as', z: 'redo' };
 document.addEventListener('keydown', event => {
   if (document.querySelector('dialog[open]')) return;

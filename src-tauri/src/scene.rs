@@ -374,6 +374,14 @@ pub fn items(
                     .and_then(Value::as_bool)
                     .unwrap_or(true)
             );
+            if matches!(
+                result["type"].as_str(),
+                Some("video" | "youtube" | "tiktok" | "webvideo")
+            ) {
+                if let Some(notes) = entry.get("videoNotes").filter(|value| value.is_array()) {
+                    result["videoNotes"] = notes.clone();
+                }
+            }
             Some((result, media))
         })
         .collect())

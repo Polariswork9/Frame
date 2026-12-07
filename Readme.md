@@ -6,13 +6,15 @@ Frame là bảng tham chiếu đa phương tiện cho Windows, chạy trên Rust
 
 - Kéo thả tệp, kéo liên kết từ trình duyệt, dán bằng **Ctrl+V** hoặc chọn **Link**. Video công khai có thể phát trực tiếp trên canvas khi trang cho phép xem trước. Frame lấy tỷ lệ từ khung hình nguồn.
 - Xem ảnh, GIF, APNG, WebP động và video trực tiếp. Thẻ media có góc bo nhẹ. TIFF và PSD có thể tạo ảnh xem trước.
-- Phát âm thanh ngay trên thẻ và dùng **Orbit** để xoay các mô hình glTF, GLB, OBJ, STL, PLY, FBX, 3MF hoặc USDZ tương thích.
+- Phát âm thanh ngay trên thẻ. Với mô hình glTF, GLB, OBJ, STL, PLY, FBX, 3MF hoặc USDZ tương thích, bấm **Orbit**, kéo để xoay và cuộn hoặc dùng nút zoom để phóng to mô hình. Bấm **Done** để quay về canvas.
 - Audio và video mặc định tắt tiếng. Video chạy khi rê chuột lên thẻ hoặc chọn riêng một video. Nút loa bật hoặc tắt âm thanh của từng thẻ.
 - PDF, bảng tính, phông chữ, lưu trữ, ảnh HEIC và Camera RAW hiện dưới dạng thẻ tệp. Thẻ văn bản, Markdown, CSV và mã nguồn có đoạn xem trước ngắn. **Open file** mở tệp trong ứng dụng mặc định.
 - Kéo từ vùng trống để quét chọn. Giữ **Shift** để chọn thêm. **Ctrl+D** nhân bản vùng chọn. **Ctrl+Z** hoàn tác, **Ctrl+Shift+Z** làm lại.
-- Thanh công cụ ngang có **Pen/Marker**, **Shape** và **Text**. Dùng **P** cho bút, **M** cho marker, **S** để vẽ hình chữ nhật, ellipse hoặc mũi tên và **T** để bấm lên canvas rồi gõ ghi chú. Nhấn **V** hoặc **Esc** để quay về chọn thẻ.
+- Thanh công cụ ngang có nhóm **Pen**, **Shape** và **Text**. Nhấn **P** để vẽ bút, **M** cho marker, **E** để quét xóa nét và hình, **S** để vẽ hình và **T** để bấm lên canvas rồi gõ ghi chú. Nhấn **V** hoặc **Esc** để trở về chế độ chọn thẻ.
+- Mở **Shape style** trong menu **Shape** để đặt màu fill, màu viền và độ dày viền cho hình mới. Khi chọn một hình đã vẽ, nút **Edit shape style** chỉnh riêng hình đó.
 - Kéo chuột phải để di chuyển cửa sổ. Kéo chuột giữa hoặc giữ **Space** để di chuyển canvas. Cuộn hoặc giữ **Ctrl+Space** và kéo để thu phóng.
 - Chọn video rồi bấm **Loop** hoặc nhấp đúp để đặt hai mốc. Khả năng phát tệp phụ thuộc codec mà WebView2 hỗ trợ. Với video yêu cầu đăng nhập, có DRM hoặc bị giới hạn xem trước, thẻ video có nút **Open video page** để mở trang nguồn.
+- Chọn video và bấm **Add video note** để ghi chú ở một thời điểm. Các mốc hiện trên thẻ video. Bấm vào mốc để dừng video tại khung hình tương ứng, xem và chỉnh sửa ghi chú.
 
 Frame lưu bảng dưới dạng `.frame` và có thể mở bảng AnimRef `.purgif`. Ảnh và video từ ổ đĩa được lưu theo đường dẫn nguồn. Ảnh dán trực tiếp từ clipboard, ghi chú và nét vẽ nằm trong tệp bảng.
 

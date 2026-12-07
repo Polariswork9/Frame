@@ -76,6 +76,7 @@
       <div class="loop-bottom">
         <button class="ui-btn ui-btn--sm ui-btn--primary button primary" id="loop-play" data-action="play"><i data-icon="pause"></i><span>Pause</span></button>
         <button class="ui-btn ui-btn--sm ui-btn--outline button outline" data-action="loop-replay" title="Play from loop start"><i data-icon="restart"></i> Play from start</button>
+        <button class="ui-btn ui-btn--sm ui-btn--ghost button" id="loop-add-note" data-action="video-note-new"><i data-icon="video-note"></i> Add note</button>
         <button class="ui-btn ui-btn--sm ui-btn--ghost button loop-reset" data-action="loop-reset">Reset range</button>
       </div>
     </section>
@@ -83,11 +84,12 @@
       <div id="shelf-tools" class="ui-toolbar shelf-tools" role="toolbar" aria-label="Drawing and editing tools">
         <div class="tool-split">
           <button id="ink-tool" type="button" class="ui-btn ui-btn--ghost tool" data-action="ink-tool" title="Pen (P)" aria-pressed="false"><i data-icon="pen"></i><span>Pen</span></button>
-          <button type="button" class="ui-btn ui-btn--icon ui-btn--ghost split-toggle" data-action="tool-menu" aria-label="Choose Pen, Marker or color" aria-haspopup="menu" aria-expanded="false" aria-controls="ink-menu"><i data-icon="chevron"></i></button>
-          <div id="ink-menu" class="ui-popup tool-menu" role="menu" aria-label="Pen and Marker" hidden>
+          <button type="button" class="ui-btn ui-btn--icon ui-btn--ghost split-toggle" data-action="tool-menu" aria-label="Choose drawing tool or color" aria-haspopup="menu" aria-expanded="false" aria-controls="ink-menu"><i data-icon="chevron"></i></button>
+          <div id="ink-menu" class="ui-popup tool-menu" role="menu" aria-label="Drawing tools" hidden>
             <div role="group" aria-label="Drawing tool">
               <button type="button" class="ui-menu-item" role="menuitemradio" data-action="pen" aria-checked="true"><i data-icon="pen"></i><span>Pen</span><kbd class="ui-kbd">P</kbd></button>
               <button type="button" class="ui-menu-item" role="menuitemradio" data-action="marker" aria-checked="false"><i data-icon="marker"></i><span>Marker</span><kbd class="ui-kbd">M</kbd></button>
+              <button type="button" class="ui-menu-item" role="menuitemradio" data-action="eraser" aria-checked="false"><i data-icon="eraser"></i><span>Eraser</span><kbd class="ui-kbd">E</kbd></button>
             </div>
             <span class="ui-separator" role="separator"></span>
             <div class="pen-color" role="group" aria-label="Drawing color">
@@ -104,6 +106,8 @@
             <button type="button" class="ui-menu-item" role="menuitemradio" data-action="shape" data-shape="rectangle" aria-checked="true"><i data-icon="rectangle"></i><span>Rectangle</span></button>
             <button type="button" class="ui-menu-item" role="menuitemradio" data-action="shape" data-shape="ellipse" aria-checked="false"><i data-icon="ellipse"></i><span>Ellipse</span></button>
             <button type="button" class="ui-menu-item" role="menuitemradio" data-action="shape" data-shape="arrow" aria-checked="false"><i data-icon="arrow"></i><span>Arrow</span></button>
+            <span class="ui-separator" role="separator"></span>
+            <button type="button" class="ui-menu-item" role="menuitem" data-action="shape-defaults"><i data-icon="shape-style"></i><span>Shape style…</span></button>
           </div>
         </div>
         <button type="button" class="ui-btn ui-btn--ghost tool" data-action="note" aria-pressed="false" title="Text note (T)"><i data-icon="note"></i><span>Text</span></button>
@@ -114,6 +118,8 @@
     <div class="status-left"><i data-icon="grid"></i><span class="ui-mono" id="board-status" aria-live="polite">0 references</span></div>
     <div id="selection-actions" hidden>
       <button class="ui-btn ui-btn--sm ui-btn--ghost button status-loop" id="open-loop" data-action="trim" title="Edit video loop" hidden><i data-icon="repeat"></i> Loop</button>
+      <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" id="add-video-note" data-action="video-note-new" title="Add video note" aria-label="Add video note" hidden><i data-icon="video-note"></i></button>
+      <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" id="edit-shape-style" data-action="shape-edit" title="Edit shape style" aria-label="Edit shape style" hidden><i data-icon="shape-style"></i></button>
       <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost icon-button" data-action="duplicate" title="Duplicate (Ctrl+D)" aria-label="Duplicate selection"><i data-icon="copy"></i></button>
       <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost icon-button" data-action="delete" title="Delete" aria-label="Delete selection"><i data-icon="trash"></i></button>
     </div>
@@ -137,6 +143,47 @@
   <dialog class="ui-dialog" id="help">
     <header><h2>Keyboard shortcuts</h2><button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost icon-button" data-action="dialog-close" title="Close" aria-label="Close"><i data-icon="close"></i></button></header>
     <dl id="shortcuts"></dl>
+  </dialog>
+  <dialog class="ui-dialog" id="shape-style" aria-labelledby="shape-style-title">
+    <form id="shape-style-form">
+      <header>
+        <h2 id="shape-style-title">Shape style</h2>
+        <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" type="button" data-action="dialog-close" aria-label="Close"><i data-icon="close"></i></button>
+      </header>
+      <div class="shape-style-row">
+        <label><input class="ui-checkbox" type="checkbox" id="shape-fill-on"> Fill</label>
+        <input class="ui-input" type="color" id="shape-fill-color" aria-label="Fill color">
+      </div>
+      <div class="shape-style-row">
+        <label><input class="ui-checkbox" type="checkbox" id="shape-outline-on"> Outline</label>
+        <input class="ui-input" type="color" id="shape-stroke-color" aria-label="Outline color">
+      </div>
+      <div class="shape-style-row">
+        <label for="shape-stroke-width">Outline width</label>
+        <input class="ui-input" type="number" id="shape-stroke-width" min="0.5" max="64" step="any" required>
+      </div>
+      <p id="shape-style-error" role="alert" hidden>Turn on Fill or Outline to show the shape.</p>
+      <div class="editor-actions">
+        <button class="ui-btn ui-btn--sm ui-btn--outline" type="button" data-action="dialog-close">Cancel</button>
+        <button class="ui-btn ui-btn--sm ui-btn--primary" type="submit">Apply</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog class="ui-dialog" id="video-note-editor" aria-labelledby="video-note-title">
+    <form id="video-note-form">
+      <header>
+        <h2 id="video-note-title">Video note</h2>
+        <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" type="button" data-action="dialog-close" aria-label="Close"><i data-icon="close"></i></button>
+      </header>
+      <label>Time <input class="ui-input" id="video-note-time" inputmode="decimal" placeholder="0:00.0" required></label>
+      <label>Note <textarea class="ui-input" id="video-note-text" rows="4" maxlength="1000" required></textarea></label>
+      <p id="video-note-error" role="alert" hidden></p>
+      <div class="editor-actions">
+        <button class="ui-btn ui-btn--sm ui-btn--ghost" id="delete-video-note" type="button" data-action="video-note-delete" hidden>Delete</button>
+        <button class="ui-btn ui-btn--sm ui-btn--outline" type="button" data-action="dialog-close">Cancel</button>
+        <button class="ui-btn ui-btn--sm ui-btn--primary" type="submit">Save note</button>
+      </div>
+    </form>
   </dialog>
   <dialog class="ui-dialog" id="video-preview" aria-labelledby="video-preview-title">
     <header>

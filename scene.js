@@ -102,6 +102,7 @@ function readScene(data, directory) {
       activeLoopPair: Number.isInteger(item.activeLoopPair) && loopPairs[item.activeLoopPair] ?
         item.activeLoopPair : 0,
       loopEnabled: item.loopEnabled !== false,
+      videoNotes: Array.isArray(item.videoNotes) ? item.videoNotes : undefined,
     }];
   });
   return {
@@ -127,6 +128,9 @@ function readDrawing(item) {
     stroke: /^#[\da-f]{6}$/i.test(item.stroke || '') ? item.stroke : '#d8fa75',
     lineWidth: Number.isFinite(item.lineWidth) && item.lineWidth > 0 ? Math.min(1, item.lineWidth) : 0.02,
     opacity: Number.isFinite(item.opacity) ? Math.max(0, Math.min(1, item.opacity)) : 1,
+    shape: item.shape === null || ['rectangle', 'ellipse', 'arrow'].includes(item.shape) ? item.shape : undefined,
+    fill: /^#[\da-f]{6}$/i.test(item.fill || '') ? item.fill : null,
+    outline: item.outline !== false,
   };
 }
 
