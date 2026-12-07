@@ -1,0 +1,324 @@
+use crate::{err, model_assets, scene};
+use serde_json::Value;
+use std::{
+    collections::{HashMap, HashSet},
+    fs::{self, File},
+    io::{self, BufRead, BufReader, Seek},
+    path::{Path, PathBuf},
+};
+use tempfile::{Builder, NamedTempFile};
+use uuid::Uuid;
+use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
+
+const MANIFEST: &str = "scene.json";
+
+fn elements_mut(data: &mut Value) -> Result<&mut Vec<Value>, String> {
+    data.get_mut("elements")
+        .and_then(Value::as_array_mut)
+        .ok_or_else(|| "This file is not a Frame board.".into())
+}
+
+fn external_reference(element: &Value) -> bool {
+    let path = element["path"].as_str().unwrap_or_default();
+    matches!(element["type"].as_str(), Some("text" | "drawing"))
+        || path.starts_with("data:image/")
+        || scene::web_url(path).is_some()
+}
+
+fn asset_name(name: &str) -> Result<PathBuf, String> {
+    let mut segments = name.split('/');
+    if segments.next() != Some("assets") {
+        return Err(format!("Invalid packaged asset path: {name}"));
+    }
+    let mut path = PathBuf::from("assets");
+    let mut count = 0;
+    for part in segments {
+        let reserved = part
+            .split('.')
+            .next()
+            .unwrap_or_default()
+            .to_ascii_uppercase();
+        if part.is_empty()
+            || part == "."
+            || part == ".."
+            || part.ends_with(['.', ' '])
+            || part.contains(['\\', ':', '*', '?', '"', '<', '>', '|'])
+            || part.chars().any(char::is_control)
+            || matches!(
+                reserved.as_str(),
+                "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+            )
+            || (reserved.starts_with("COM") || reserved.starts_with("LPT"))
+                && matches!(
+                    reserved.get(3..),
+                    Some("1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³")
+                )
+        {
+            return Err(format!("Invalid packaged asset path: {name}"));
+        }
+        path.push(part);
+        count += 1;
+    }
+    if count < 2 {
+        return Err(format!("Invalid packaged asset path: {name}"));
+    }
+    Ok(path)
+}
+
+fn write_asset(zip: &mut ZipWriter<&mut File>, source: &Path, name: &str) -> Result<(), String> {
+    asset_name(name)?;
+    let mut file = File::open(source)
+        .map_err(|error| format!("Could not include {}: {error}", source.display()))?;
+    let size = file.metadata().map_err(err)?.len();
+    zip.start_file(
+        name,
+        SimpleFileOptions::default()
+            .compression_method(CompressionMethod::Stored)
+            .large_file(size >= u32::MAX as u64),
+    )
+    .map_err(err)?;
+    if io::copy(&mut file, zip).map_err(err)? != size {
+        return Err(format!("Media changed while saving: {}", source.display()));
+    }
+    Ok(())
+}
+
+fn add_media(zip: &mut ZipWriter<&mut File>, path: &Path) -> Result<String, String> {
+    let mut files = vec![(path.to_path_buf(), path.to_path_buf())];
+    files.extend(model_assets::dependencies(path)?);
+
+    // Preserve model-relative paths, including resources in a sibling directory.
+    let mut root = path
+        .parent()
+        .ok_or("The media path has no parent folder.")?;
+    while files
+        .iter()
+        .any(|(_, location)| !location.starts_with(root))
+    {
+        root = root
+            .parent()
+            .ok_or("Linked model files must be on the same drive.")?;
+    }
+    let prefix = format!("assets/{}", Uuid::new_v4());
+    let mut locations = HashMap::new();
+    let mut main = String::new();
+    for (index, (source, location)) in files.into_iter().enumerate() {
+        let relative = location.strip_prefix(root).map_err(err)?;
+        let name = format!("{prefix}/{}", relative.to_string_lossy().replace('\\', "/"));
+        if index == 0 {
+            main.clone_from(&name);
+        }
+        if let Some(existing) = locations.insert(name.to_lowercase(), source.clone()) {
+            if fs::canonicalize(existing).map_err(err)? != fs::canonicalize(&source).map_err(err)? {
+                return Err(format!(
+                    "Two model resources have the same path: {}",
+                    relative.display()
+                ));
+            }
+        } else {
+            write_asset(zip, &source, &name)?;
+        }
+    }
+    Ok(main)
+}
+
+pub fn save(path: &Path, mut data: Value, allowed: &HashSet<PathBuf>) -> Result<(), String> {
+    let parent = path
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let mut temp = NamedTempFile::new_in(parent).map_err(err)?;
+    let mut zip = ZipWriter::new(temp.as_file_mut());
+    let mut assets = HashMap::<PathBuf, String>::new();
+    for element in elements_mut(&mut data)? {
+        if external_reference(element) {
+            continue;
+        }
+        let raw = element["path"]
+            .as_str()
+            .ok_or("A board item is missing its source.")?;
+        let source = Path::new(raw);
+        if !source.is_file() {
+            return Err(format!(
+                "Cannot package missing media: {}",
+                source.display()
+            ));
+        }
+        if !allowed.contains(source) {
+            return Err(format!(
+                "Open or import the media before saving: {}",
+                source.display()
+            ));
+        }
+        let key = source.to_path_buf();
+        let name = match assets.get(&key) {
+            Some(name) => name.clone(),
+            None => {
+                let name = add_media(&mut zip, source)?;
+                assets.insert(key, name.clone());
+                name
+            }
+        };
+        element["path"] = name.into();
+    }
+    data["packageVersion"] = 1.into();
+    zip.start_file(
+        MANIFEST,
+        SimpleFileOptions::default()
+            .compression_method(CompressionMethod::Stored)
+            .large_file(true),
+    )
+    .map_err(err)?;
+    serde_json::to_writer(&mut zip, &data).map_err(err)?;
+    zip.finish().map_err(err)?.sync_all().map_err(err)?;
+    temp.persist(path).map_err(|error| err(error.error))?;
+    Ok(())
+}
+
+pub fn open(path: &Path, cache: &Path) -> Result<(Value, Option<PathBuf>), String> {
+    let mut input = BufReader::new(File::open(path).map_err(err)?);
+    if !input.fill_buf().map_err(err)?.starts_with(b"PK\x03\x04") {
+        return Ok((serde_json::from_reader(input).map_err(err)?, None));
+    }
+    input.rewind().map_err(err)?;
+    let mut zip = ZipArchive::new(input).map_err(err)?;
+    let mut data: Value =
+        serde_json::from_reader(zip.by_name(MANIFEST).map_err(err)?).map_err(err)?;
+    if data["packageVersion"].as_u64() != Some(1) {
+        return Err("This packaged board requires a compatible version of Frame.".into());
+    }
+
+    let folder = Builder::new()
+        .prefix("board-")
+        .tempdir_in(cache)
+        .map_err(err)?;
+    let mut seen = HashSet::new();
+    for index in 0..zip.len() {
+        let mut entry = zip.by_index(index).map_err(err)?;
+        if !seen.insert(entry.name().to_lowercase()) {
+            return Err(format!("Duplicate packaged path: {}", entry.name()));
+        }
+        if entry.name() == MANIFEST {
+            continue;
+        }
+        if !entry.is_file()
+            || entry.is_symlink()
+            || entry.compression() != CompressionMethod::Stored
+        {
+            return Err(format!("Invalid packaged asset: {}", entry.name()));
+        }
+        let output = folder.path().join(asset_name(entry.name())?);
+        fs::create_dir_all(output.parent().ok_or("Invalid asset directory.")?).map_err(err)?;
+        let mut file = File::create_new(output).map_err(err)?;
+        io::copy(&mut entry, &mut file).map_err(err)?;
+    }
+    for element in elements_mut(&mut data)? {
+        if external_reference(element) {
+            continue;
+        }
+        let name = element["path"]
+            .as_str()
+            .ok_or("A board item is missing its packaged path.")?;
+        let asset = asset_name(name)?;
+        if !folder.path().join(asset).is_file() {
+            return Err(format!("The board is missing its packaged media: {name}"));
+        }
+    }
+    Ok((data, Some(folder.keep())))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::io::Write;
+
+    #[test]
+    fn package_reopens_without_originals_and_deduplicates_references() {
+        let source = tempfile::tempdir().unwrap();
+        let destination = tempfile::tempdir().unwrap();
+        let video = source.path().join("clip.mp4");
+        let model = source.path().join("model/Example.gltf");
+        let texture = source.path().join("textures/Blue tile.png");
+        fs::create_dir_all(model.parent().unwrap()).unwrap();
+        fs::create_dir_all(texture.parent().unwrap()).unwrap();
+        fs::write(&video, b"video bytes").unwrap();
+        fs::write(&texture, b"texture bytes").unwrap();
+        fs::write(
+            &model,
+            r#"{"images":[{"uri":"../textures/Blue%20tile.png"}]}"#,
+        )
+        .unwrap();
+        let board = destination.path().join("Portable.frame");
+        let link = "https://www.youtube.com/watch?v=M7lc1UVf-VE";
+        save(
+            &board,
+            json!({"elements":[
+                {"type":"video","path":video,"videoNotes":[{"id":"1","time":0.25,"text":"Pose"}]},
+                {"type":"video","path":video}, {"type":"model","path":model},
+                {"type":"youtube","path":link}, {"type":"text","path":"Reference note"}
+            ]}),
+            &HashSet::from([video, model]),
+        )
+        .unwrap();
+        drop(source);
+
+        let (manifest, unpacked) = open(&board, destination.path()).unwrap();
+        let unpacked = unpacked.unwrap();
+        let elements = manifest["elements"].as_array().unwrap();
+        assert_eq!(elements[0]["path"], elements[1]["path"]);
+        assert_eq!(elements[0]["videoNotes"][0]["text"], "Pose");
+        let clip = unpacked.join(elements[0]["path"].as_str().unwrap());
+        let mesh = unpacked.join(elements[2]["path"].as_str().unwrap());
+        assert_eq!(fs::read(&clip).unwrap(), b"video bytes");
+        assert_eq!(
+            fs::read(mesh.parent().unwrap().join("../textures/Blue tile.png")).unwrap(),
+            b"texture bytes"
+        );
+        assert_eq!(elements[3]["path"], link);
+        assert_eq!(elements[4]["path"], "Reference note");
+    }
+
+    #[test]
+    fn failed_save_leaves_previous_board_intact() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("Board.frame");
+        let missing = folder.path().join("missing.mp4");
+        fs::write(&path, b"previous board").unwrap();
+        let result = save(
+            &path,
+            json!({"elements":[{"type":"video","path":missing}]}),
+            &HashSet::from([missing]),
+        );
+        assert!(result.unwrap_err().contains("missing media"));
+        assert_eq!(fs::read(path).unwrap(), b"previous board");
+    }
+
+    #[test]
+    fn rejects_paths_that_leave_the_asset_directory() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("Bad.frame");
+        let mut archive = ZipWriter::new(File::create(&path).unwrap());
+        archive
+            .start_file(MANIFEST, SimpleFileOptions::default())
+            .unwrap();
+        archive
+            .write_all(br#"{"packageVersion":1,"elements":[]}"#)
+            .unwrap();
+        archive
+            .start_file(
+                "assets/test/../../../escaped.txt",
+                SimpleFileOptions::default(),
+            )
+            .unwrap();
+        archive.write_all(b"must stay in archive").unwrap();
+        drop(archive.finish().unwrap());
+        assert!(
+            open(&path, folder.path())
+                .unwrap_err()
+                .contains("Invalid packaged asset path")
+        );
+        assert!(!folder.path().join("escaped.txt").exists());
+        assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 1);
+    }
+}

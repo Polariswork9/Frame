@@ -86,12 +86,12 @@ for (const [name, key] of shortcutRows) {
   element('shortcuts').append(term, description);
 }
 
-function toast(message) {
+function toast(message, timeout = 3900) {
   const node = element('toast');
   node.textContent = message;
   node.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { node.hidden = true; }, 3900);
+  if (timeout) toastTimer = setTimeout(() => { node.hidden = true; }, timeout);
 }
 
 function refreshStatus() {
@@ -1129,7 +1129,14 @@ async function canReplace(action) {
 
 async function open(path) {
   if (!await canReplace('Open another board')) return false;
-  const result = path ? await api.openBoard(path) : await api.selectBoard();
+  const message = 'Opening board…';
+  toast(message, 0);
+  let result;
+  try {
+    result = path ? await api.openBoard(path) : await api.selectBoard();
+  } finally {
+    if (element('toast').textContent === message) element('toast').hidden = true;
+  }
   if (!result) return false;
   clearBoard();
   boardPath = result.filePath;
@@ -1144,7 +1151,14 @@ async function open(path) {
 
 async function save(saveAs = false) {
   const snapshotRevision = revision;
-  const result = await api.saveBoard(boardPath, sceneSnapshot(), saveAs);
+  const message = 'Saving board…';
+  toast(message, 0);
+  let result;
+  try {
+    result = await api.saveBoard(boardPath, sceneSnapshot(), saveAs);
+  } finally {
+    if (element('toast').textContent === message) element('toast').hidden = true;
+  }
   if (!result) return;
   boardPath = result;
   savedRevision = snapshotRevision;

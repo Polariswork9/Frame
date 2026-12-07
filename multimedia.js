@@ -1,8 +1,9 @@
-import { AmbientLight, Box3, DirectionalLight, Group, LoadingManager, Mesh, MeshStandardMaterial, PerspectiveCamera, Scene, Vector3, WebGLRenderer } from 'three';
+import { AmbientLight, Box3, DirectionalLight, FileLoader, Group, LoaderUtils, LoadingManager, Mesh, MeshStandardMaterial, PerspectiveCamera, Scene, Vector3, WebGLRenderer } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
+import { MTLLoader } from 'three/addons/loaders/MTLLoader.js';
 import { STLLoader } from 'three/addons/loaders/STLLoader.js';
 import { PLYLoader } from 'three/addons/loaders/PLYLoader.js';
 import { ThreeMFLoader } from 'three/addons/loaders/3MFLoader.js';
@@ -20,8 +21,16 @@ async function loadModel(src, path, localAsset) {
     const directory = path.replace(/\\/g, '/').split('/').slice(0, -1).join('/');
     manager.setURLModifier(url => {
       if (!url.startsWith(marker)) return url;
-      const relative = decodeURIComponent(url.slice(marker.length));
-      return localAsset(directory + '/' + relative);
+      let relative = url.slice(marker.length).replaceAll('\\', '/');
+      if (extension === 'gltf' || extension === 'glb') {
+        relative = decodeURIComponent(relative.split(/[?#]/, 1)[0]);
+      }
+      const parts = directory.split('/');
+      for (const part of relative.split('/')) {
+        if (part === '..') parts.pop();
+        else if (part && part !== '.') parts.push(part);
+      }
+      return localAsset(parts.join('/'));
     });
   }
   if (extension === 'glb' || extension === 'gltf') {
@@ -29,7 +38,28 @@ async function loadModel(src, path, localAsset) {
     if (isLocal) loader.setResourcePath(marker);
     return (await loader.loadAsync(src)).scene;
   }
-  if (extension === 'obj') return new OBJLoader(manager).loadAsync(src);
+  if (extension === 'obj') {
+    const loader = new OBJLoader(manager);
+    const files = new FileLoader(manager);
+    const contents = await files.loadAsync(src);
+    const base = isLocal ? marker : LoaderUtils.extractUrlBase(src);
+    const materials = new MTLLoader(manager);
+    const references = Array.from(contents.matchAll(/^[ \t]*mtllib[ \t]+([^\r\n]+)/gm), match => match[1].trim().replace(/^"|"$/g, '').replaceAll('\\', '/'));
+    const libraries = await Promise.allSettled(references.map(async reference => {
+      const url = /^https?:\/\//i.test(reference) ? reference : base + reference;
+      const text = await files.loadAsync(url);
+      return materials.parse(text, url.slice(0, url.lastIndexOf('/') + 1) || base);
+    }));
+    loader.setMaterials({
+      create(name) {
+        for (const library of libraries) {
+          if (library.status === 'fulfilled' && Object.hasOwn(library.value.materialsInfo, name)) return library.value.create(name);
+        }
+        return undefined;
+      },
+    });
+    return loader.parse(contents);
+  }
   if (extension === 'fbx') {
     const loader = new FBXLoader(manager);
     if (isLocal) loader.setResourcePath(marker);

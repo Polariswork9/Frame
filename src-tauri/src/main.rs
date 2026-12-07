@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod board_bundle;
+mod model_assets;
 mod scene;
 mod web_video;
 
@@ -10,7 +12,6 @@ use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
     fs,
-    io::Write,
     path::{Path, PathBuf},
     sync::{
         Mutex,
@@ -30,6 +31,7 @@ struct Runtime {
     previews: Mutex<HashMap<PathBuf, PathBuf>>,
     player_origin: String,
     profile: PathBuf,
+    package_cache: PathBuf,
     client: reqwest::Client,
 }
 
@@ -148,13 +150,28 @@ fn board_items(
         .collect())
 }
 
-fn open_board(app: &AppHandle, state: &Runtime, path: &Path) -> Result<Value, String> {
-    if !is_board(path) {
+async fn open_board(app: &AppHandle, state: &Runtime, path: PathBuf) -> Result<Value, String> {
+    if !is_board(&path) {
         return Err("Choose a .frame or .purgif board.".into());
     }
-    let data: Value = serde_json::from_reader(fs::File::open(path).map_err(err)?).map_err(err)?;
-    let elements = board_items(app, state, &data, path.parent())?;
-    remember(state, path);
+    let source = path.clone();
+    let cache = state.package_cache.clone();
+    let (data, extracted) =
+        tauri::async_runtime::spawn_blocking(move || board_bundle::open(&source, &cache))
+            .await
+            .map_err(err)??;
+    if let Some(folder) = &extracted {
+        app.asset_protocol_scope()
+            .allow_directory(folder, true)
+            .map_err(err)?;
+    }
+    let elements = board_items(
+        app,
+        state,
+        &data,
+        extracted.as_deref().or_else(|| path.parent()),
+    )?;
+    remember(state, &path);
     let skipped = data["elements"]
         .as_array()
         .map_or(0, Vec::len)
@@ -172,8 +189,8 @@ fn open_board(app: &AppHandle, state: &Runtime, path: &Path) -> Result<Value, St
     }}))
 }
 
-async fn save_board(state: &Runtime, value: &Value) -> Result<Value, String> {
-    let previous = PathBuf::from(input(value, "path"));
+async fn save_board(state: &Runtime, mut value: Value) -> Result<Value, String> {
+    let previous = PathBuf::from(input(&value, "path"));
     let mut path = previous.clone();
     if value["saveAs"].as_bool().unwrap_or(false)
         || scene::extension(&path.to_string_lossy()) != "frame"
@@ -199,21 +216,12 @@ async fn save_board(state: &Runtime, value: &Value) -> Result<Value, String> {
             path.set_extension("frame");
         }
     }
-    let temp = path.with_file_name(format!(".{}.tmp", Uuid::new_v4()));
-    let write = (|| {
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temp)?;
-        serde_json::to_writer(&mut file, &value["scene"])?;
-        file.flush()?;
-        drop(file);
-        fs::rename(&temp, &path)
-    })();
-    if let Err(error) = write {
-        let _ = fs::remove_file(&temp);
-        return Err(err(error));
-    }
+    let target = path.clone();
+    let scene = value["scene"].take();
+    let allowed = state.allowed.lock().map_err(err)?.clone();
+    tauri::async_runtime::spawn_blocking(move || board_bundle::save(&target, scene, &allowed))
+        .await
+        .map_err(err)??;
     remember(state, &path);
     Ok(json!(path))
 }
@@ -520,11 +528,11 @@ async fn frame_request(
             .pick_file()
             .await
         {
-            Some(file) => open_board(app, state, file.path()),
+            Some(file) => open_board(app, state, file.path().to_path_buf()).await,
             None => Ok(Value::Null),
         },
-        "open-board" => open_board(app, state, Path::new(input(&payload, "path"))),
-        "save-board" => save_board(state, &payload).await,
+        "open-board" => open_board(app, state, PathBuf::from(input(&payload, "path"))).await,
+        "save-board" => save_board(state, payload).await,
         "select-media" => {
             let files = AsyncFileDialog::new()
                 .set_title("Add media or files")
@@ -609,8 +617,13 @@ fn player_server() -> Result<String, String> {
 }
 
 fn main() {
-    tauri::Builder::default()
-        .setup(|app| {
+    let package_cache = tempfile::Builder::new()
+        .prefix("frame-media-")
+        .tempdir()
+        .expect("Could not create the Frame media cache");
+    let cache_path = package_cache.path().to_path_buf();
+    let app = tauri::Builder::default()
+        .setup(move |app| {
             let origin = player_server().map_err(std::io::Error::other)?;
             let profile = app.path().app_local_data_dir()?;
             let recent = fs::read(profile.join("recent.json"))
@@ -625,6 +638,7 @@ fn main() {
                 previews: Mutex::new(HashMap::new()),
                 player_origin: origin,
                 profile,
+                package_cache: cache_path,
                 client: reqwest::Client::builder()
                     .timeout(Duration::from_secs(6))
                     .redirect(reqwest::redirect::Policy::none())
@@ -688,6 +702,9 @@ fn main() {
             frame_request,
             web_video::start_web_video
         ])
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())
         .expect("Frame could not start");
+    let exit_code = app.run_return(|_, _| {});
+    drop(package_cache);
+    std::process::exit(exit_code);
 }

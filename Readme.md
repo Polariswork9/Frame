@@ -16,7 +16,7 @@ Frame là bảng tham chiếu đa phương tiện cho Windows, chạy trên Rust
 - Chọn video rồi bấm **Loop** hoặc nhấp đúp để đặt hai mốc. Khả năng phát tệp phụ thuộc codec mà WebView2 hỗ trợ. Với video yêu cầu đăng nhập, có DRM hoặc bị giới hạn xem trước, thẻ video có nút **Open video page** để mở trang nguồn.
 - Rê chuột lên thẻ video để hiện **Play/Pause** và timeline. Kéo thanh tua tới khung hình cần ghi chú rồi bấm **Add note at playhead** ngay trên thẻ. Bấm vào một mốc đã đánh dấu để nhảy tới đó, xem hoặc chỉnh sửa ghi chú.
 
-Frame lưu bảng dưới dạng `.frame` và có thể mở bảng AnimRef `.purgif`. Ảnh và video từ ổ đĩa được lưu theo đường dẫn nguồn. Ảnh dán trực tiếp từ clipboard, ghi chú và nét vẽ nằm trong tệp bảng.
+**Save** và **Save As** lưu bảng cùng ảnh, video, audio, mô hình và các tệp nguồn cục bộ vào một file `.frame`. Để chia sẻ bảng, gửi file này và mở bằng Frame 2.1 trở lên. Frame giữ link video và các tài nguyên trực tuyến dưới dạng URL, nên nội dung đó cần Internet. Khi lưu bảng cũ hoặc bảng AnimRef `.purgif`, Frame đóng gói các tệp nguồn hiện có.
 
 ## Chạy và đóng gói
 
