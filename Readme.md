@@ -14,7 +14,7 @@ Frame là bảng tham chiếu đa phương tiện cho Windows, chạy trên Rust
 - Mở **Shape style** trong menu **Shape** để đặt màu fill, màu viền và độ dày viền cho hình mới. Khi chọn một hình đã vẽ, nút **Edit shape style** chỉnh riêng hình đó.
 - Kéo chuột phải để di chuyển cửa sổ. Kéo chuột giữa hoặc giữ **Space** để di chuyển canvas. Cuộn hoặc giữ **Ctrl+Space** và kéo để thu phóng.
 - Chọn video rồi bấm **Loop** hoặc nhấp đúp để đặt hai mốc. Khả năng phát tệp phụ thuộc codec mà WebView2 hỗ trợ. Với video yêu cầu đăng nhập, có DRM hoặc bị giới hạn xem trước, thẻ video có nút **Open video page** để mở trang nguồn.
-- Chọn video và bấm **Add video note** để ghi chú ở một thời điểm. Các mốc hiện trên thẻ video. Bấm vào mốc để dừng video tại khung hình tương ứng, xem và chỉnh sửa ghi chú.
+- Rê chuột lên thẻ video để hiện **Play/Pause** và timeline. Kéo thanh tua tới khung hình cần ghi chú rồi bấm **Add note at playhead** ngay trên thẻ. Bấm vào một mốc đã đánh dấu để nhảy tới đó, xem hoặc chỉnh sửa ghi chú.
 
 Frame lưu bảng dưới dạng `.frame` và có thể mở bảng AnimRef `.purgif`. Ảnh và video từ ổ đĩa được lưu theo đường dẫn nguồn. Ảnh dán trực tiếp từ clipboard, ghi chú và nét vẽ nằm trong tệp bảng.
 

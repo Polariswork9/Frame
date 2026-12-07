@@ -122,11 +122,14 @@ function historyState() {
   return {
     revision,
     selected: [...selected].map(item => item.id),
-    items: items.map(item => ({
-      ...referenceSnapshot(item), id: item.id, name: item.name, src: item.src, videoId: item.videoId, size: item.size,
-      loopPairs: structuredClone(item.loopPairs), autoSize: item.autoSize, centerOnLoad: item.centerOnLoad,
-      maxWidth: item.maxWidth, maxHeight: item.maxHeight,
-    })),
+    items: items.map(itemState),
+  };
+}
+
+function itemState(item) {
+  const { id, name, src, videoId, size, autoSize, centerOnLoad, maxWidth, maxHeight } = item;
+  return { ...referenceSnapshot(item), id, name, src, videoId, size, autoSize, centerOnLoad, maxWidth, maxHeight,
+    loopPairs: structuredClone(item.loopPairs),
   };
 }
 
@@ -354,7 +357,7 @@ function screenPoint(event) {
 }
 
 function startWindowGesture(event) {
-  if (!api.getWindowBounds || event.button !== 2 || event.target.closest('button, #loop-panel, [contenteditable], .model-canvas.orbiting')) return;
+  if (!api.getWindowBounds || event.button !== 2 || event.target.closest('button, #loop-panel, [contenteditable], .model-canvas.orbiting, .video-card-controls')) return;
   suppressContextMenu = false;
   windowGesture = {
     pointer: event.pointerId,
@@ -508,6 +511,12 @@ function paintDrawing(item) {
 }
 
 function showMediaError(item, detail) {
+  if (isVideo(item)) {
+    item.videoFailed = true;
+    item.playing = false;
+    item.videoControls?.classList.add('preview-failed');
+    refreshVideoCard(item);
+  }
   const error = item.node.querySelector('.error-panel') || document.createElement('div');
   error.className = 'ui-alert error-panel';
   const title = document.createElement('strong');
@@ -675,7 +684,10 @@ document.addEventListener('visibilitychange', () => {
 function removeReference(item) {
   if (orbitItem === item) setModelOrbit(null);
   item.disposeMedia?.();
-  if (isVideo(item)) videoObserver.unobserve(item.node);
+  if (isVideo(item)) {
+    clearTimeout(item.videoCardSeekTimer);
+    videoObserver.unobserve(item.node);
+  }
   if (usesVideoCanvas(item)) {
     clearTimeout(item.videoLoadTimeout);
     webVideoItems.delete(item.canvasPlayerId);
@@ -713,6 +725,7 @@ function failVideoCanvas(item, message) {
   if (durationChanged) videoNoteDurationChanged(item);
   const stopped = status.ended && item.playing;
   if (stopped) setPlayback(item, false);
+  refreshVideoCard(item);
   if (loopItem === item) {
     if (durationChanged) refreshLoop();
     else {
@@ -865,6 +878,7 @@ function addItem(data, position, id = ++nextID) {
       media.addEventListener('timeupdate', () => {
         enforceVideoRange(item, media.currentTime);
         item.time = media.currentTime;
+        refreshVideoCard(item);
         if (loopItem === item) refreshPlayhead();
       });
       media.addEventListener('ended', () => setPlayback(item, false));
@@ -1088,7 +1102,7 @@ function cloneGroup(group, distance) {
   if (!group.length) return;
   const before = historyState();
   const shift = distance / view.scale;
-  const added = group.map(item => addItem({ ...item, x: item.x + shift, y: item.y + shift }));
+  const added = group.map(item => addItem({ ...itemState(item), x: item.x + shift, y: item.y + shift }));
   setTool('select');
   setSelection(added);
   changed(before);
@@ -1286,7 +1300,7 @@ function eraseBetween(start, end) {
 }
 
 board.addEventListener('pointerdown', event => {
-  if (event.target.closest('button, #loop-panel, .tool-shelf, .board-actions, [contenteditable], .audio-controls, .model-canvas.orbiting, .video-note-popover') || ![0, 1].includes(event.button) || gesture) return;
+  if (event.target.closest('button, #loop-panel, .tool-shelf, .board-actions, [contenteditable], .audio-controls, .model-canvas.orbiting, .video-card-controls, .video-note-popover') || ![0, 1].includes(event.button) || gesture) return;
   if (editingNote) finishNote();
   board.focus({ preventScroll: true });
   const point = screenPoint(event);
@@ -1424,7 +1438,7 @@ function finishGesture(event) {
 for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) board.addEventListener(type, finishGesture);
 
 board.addEventListener('wheel', event => {
-  if (event.target.closest('#loop-panel, .tool-shelf, .board-actions, .model-canvas.orbiting, .model-actions, .video-note-popover')) return;
+  if (event.target.closest('#loop-panel, .tool-shelf, .board-actions, .model-canvas.orbiting, .model-actions, .video-card-controls, .video-note-popover')) return;
   event.preventDefault();
   if (gesture) return;
   const delta = event.deltaY * (event.deltaMode ? 14 : 1);
@@ -1436,7 +1450,7 @@ let lastClickAt = 0;
 board.addEventListener('pointerup', event => {
   if (event.button !== 0 || tool !== 'select' || event.shiftKey || event.ctrlKey || event.metaKey) return;
   const target = document.elementFromPoint(event.clientX, event.clientY);
-  if (target?.closest('button, .video-note-popover, .model-canvas.orbiting')) return;
+  if (target?.closest('button, .video-card-controls, .video-note-popover, .model-canvas.orbiting')) return;
   const item = target?.closest('.reference')?.reference;
   if (!item || selected.size !== 1 || !selected.has(item)) return;
   if (lastClickItem === item && performance.now() - lastClickAt < 340) {
@@ -1456,7 +1470,7 @@ board.addEventListener('contextmenu', event => {
     event.preventDefault();
     return;
   }
-  if (event.target.closest('#loop-panel, [contenteditable], .model-canvas.orbiting, .model-actions')) return;
+  if (event.target.closest('#loop-panel, [contenteditable], .model-canvas.orbiting, .model-actions, .video-card-controls, .video-note-popover')) return;
   const item = event.target.closest('.reference')?.reference;
   if (item && !selected.has(item)) setSelection([item]);
   const single = selected.size === 1 ? [...selected][0] : null;
@@ -1499,6 +1513,7 @@ playerOrigin.then(origin => {
       item.duration = duration;
       item.time = time;
       if (durationChanged) videoNoteDurationChanged(item);
+      refreshVideoCard(item);
       if (loopItem === item) {
         if (durationChanged) refreshLoop();
         else refreshPlayhead();
@@ -1528,11 +1543,13 @@ function hasDuration(item) {
   return Number.isFinite(item?.duration) && item.duration > 0;
 }
 
-function timeLabel(seconds = 0) {
-  const tenths = Math.round(seconds * 10);
-  const minutes = Math.floor(tenths / 600);
-  const second = String(Math.floor((tenths % 600) / 10)).padStart(2, '0');
-  return minutes + ':' + second + '.' + (tenths % 10);
+function timeLabel(seconds = 0, precision = 1) {
+  const unitsPerSecond = 10 ** precision;
+  const elapsed = Math.round(seconds * unitsPerSecond);
+  const minutes = Math.floor(elapsed / (60 * unitsPerSecond));
+  const second = String(Math.floor(elapsed / unitsPerSecond) % 60).padStart(2, '0');
+  const fraction = String(elapsed % unitsPerSecond).padStart(precision, '0');
+  return minutes + ':' + second + '.' + fraction;
 }
 
 function parseTime(input) {
@@ -1543,9 +1560,10 @@ function parseTime(input) {
 
 function refreshPlayhead() {
   if (!hasDuration(loopItem)) return;
-  if (!scrub.matches(':active')) scrub.value = clamp(loopItem.time / loopItem.duration * 100, 0, 100);
-  element('loop-label').textContent = timeLabel(loopItem.time);
-  scrub.setAttribute('aria-valuetext', timeLabel(loopItem.time));
+  const time = videoCardTime(loopItem);
+  if (!scrub.matches(':active')) scrub.value = clamp(time / loopItem.duration * 100, 0, 100);
+  element('loop-label').textContent = timeLabel(time);
+  scrub.setAttribute('aria-valuetext', timeLabel(time));
 }
 
 function refreshPlay() {
@@ -1586,10 +1604,115 @@ function enforceVideoRange(item, currentTime) {
 function seekVideo(item, percent) {
   if (!hasDuration(item)) return;
   item.time = item.duration * percent / 100;
+  if (!item.playing) item.pausedVideoTime = item.time;
   if (usesVideoCanvas(item)) controlVideoCanvas(item, 'seek', percent);
   else if (item.type === 'youtube') sendPlayer(item, 'seek', percent);
   else item.media.currentTime = item.time;
+  refreshVideoCard(item);
   if (loopItem === item) refreshPlayhead();
+}
+
+function videoCardTime(item) {
+  if (Number.isFinite(item.videoCardSeek)) return item.duration * item.videoCardSeek / 100;
+  return item.pausedVideoTime ?? item.time;
+}
+
+function refreshVideoCard(item) {
+  if (!item.videoControls) return;
+  const available = hasDuration(item);
+  const time = videoCardTime(item);
+  const position = available ? clamp(time / item.duration * 100, 0, 100) : 0;
+  const name = item.playing ? 'Pause' : 'Play';
+  if (item.videoCardPlay.title !== name) {
+    item.videoCardPlay.title = name;
+    item.videoCardPlay.setAttribute('aria-label', name + ' video');
+    setIcon(item.videoCardPlay.firstElementChild, name.toLowerCase());
+  }
+  item.videoCardScrub.value = position;
+  item.videoNoteTrack.style.setProperty('--video-position', position + '%');
+  const label = available ? timeLabel(time) + ' / ' + timeLabel(item.duration) : '';
+  if (item.videoCardTime.textContent !== label) {
+    item.videoCardTime.textContent = label;
+    item.videoCardScrub.setAttribute('aria-valuetext', label);
+  }
+  item.videoCardTime.hidden = !available;
+  item.videoCardScrub.disabled = !available || item.videoFailed;
+  item.videoCardNote.disabled = !available || item.videoFailed;
+  item.videoCardPlay.disabled = item.videoFailed;
+}
+
+function selectVideoForControl(item) {
+  if (tool !== 'select') setTool('select');
+  if (selected.size !== 1 || !selected.has(item)) setSelection([item]);
+}
+
+function flushVideoCardSeek(item) {
+  clearTimeout(item.videoCardSeekTimer);
+  item.videoCardSeekTimer = null;
+  if (!Number.isFinite(item.videoCardSeek)) return;
+  const percent = item.videoCardSeek;
+  delete item.videoCardSeek;
+  if (item.node.isConnected && !item.videoFailed) seekVideo(item, percent);
+}
+
+function mountVideoControls(item) {
+  const controls = document.createElement('div');
+  controls.className = 'video-card-controls';
+  controls.setAttribute('role', 'group');
+  controls.setAttribute('aria-label', 'Video playback');
+  const button = (label, iconName, action) => {
+    const control = document.createElement('button');
+    control.type = 'button';
+    control.className = 'ui-btn ui-btn--sm ui-btn--icon video-card-button';
+    control.title = label;
+    control.setAttribute('aria-label', label);
+    const icon = document.createElement('i');
+    setIcon(icon, iconName);
+    control.append(icon);
+    control.addEventListener('click', action);
+    return control;
+  };
+  item.videoCardPlay = button('Play video', 'play', () => {
+    const playing = !item.playing;
+    selectVideoForControl(item);
+    setPlayback(item, playing);
+  });
+  item.videoCardNote = button('Add note at playhead', 'video-note', () => {
+    selectVideoForControl(item);
+    showVideoNoteEditor(item);
+  });
+  const timeline = document.createElement('div');
+  timeline.className = 'video-card-timeline';
+  const scrub = document.createElement('input');
+  scrub.className = 'video-card-scrub';
+  scrub.type = 'range';
+  scrub.min = '0';
+  scrub.max = '100';
+  scrub.step = '0.01';
+  scrub.setAttribute('aria-label', 'Video timeline');
+  const output = document.createElement('output');
+  output.className = 'video-card-time';
+  const beginScrub = () => {
+    setPlayback(item, false);
+    selectVideoForControl(item);
+    item.videoNotePopover.hidden = true;
+  };
+  scrub.addEventListener('pointerdown', beginScrub);
+  scrub.addEventListener('input', () => {
+    const percent = Number(scrub.value);
+    beginScrub();
+    item.videoCardSeek = percent;
+    refreshVideoCard(item);
+    item.videoCardSeekTimer ||= setTimeout(() => flushVideoCardSeek(item), 48);
+  });
+  scrub.addEventListener('change', () => flushVideoCardSeek(item));
+  item.videoCardScrub = scrub;
+  item.videoCardTime = output;
+  timeline.append(scrub, item.videoNoteTrack, output);
+  controls.append(item.videoCardPlay, timeline, item.videoCardNote);
+  item.videoControls = controls;
+  item.node.append(controls, item.videoNotePopover);
+  refreshVideoCard(item);
 }
 
 function mountVideoNotes(item, entries) {
@@ -1604,17 +1727,17 @@ function mountVideoNotes(item, entries) {
   item.videoNotePopover = document.createElement('div');
   item.videoNotePopover.className = 'ui-popup video-note-popover';
   item.videoNotePopover.hidden = true;
-  item.node.append(item.videoNoteTrack, item.videoNotePopover);
+  mountVideoControls(item);
   renderVideoNotes(item);
 }
 
 function renderVideoNotes(item) {
   const track = item.videoNoteTrack;
-  track.hidden = !item.videoNotes.length;
+  item.videoControls.toggleAttribute('data-has-notes', Boolean(item.videoNotes.length));
   track.replaceChildren();
   const duration = hasDuration(item) ? item.duration : Math.max(1, item.videoNotes.at(-1)?.time ?? 0);
   const groups = [];
-  const minSpacing = 17 / Math.max(item.width - 16, 1);
+  const minSpacing = 17 / Math.max(item.width - 90, 1);
   for (const note of item.videoNotes) {
     const position = clamp(note.time / duration, 0, 1);
     const previous = groups.at(-1);
@@ -1637,6 +1760,7 @@ function renderVideoNotes(item) {
 
 function videoNoteDurationChanged(item) {
   renderVideoNotes(item);
+  refreshVideoCard(item);
   if (Number.isFinite(item.pendingNoteTime) && hasDuration(item)) {
     seekVideo(item, Math.min(100, item.pendingNoteTime / item.duration * 100));
     delete item.pendingNoteTime;
@@ -1781,6 +1905,11 @@ function closeLoop() {
 
 function setPlayback(item, playing) {
   if (!isVideo(item) || item.videoFailed) return;
+  if (playing) {
+    flushVideoCardSeek(item);
+    if (Number.isFinite(item.pausedVideoTime)) item.time = item.pausedVideoTime;
+    delete item.pausedVideoTime;
+  }
   item.videoPaused = !playing;
   syncVideoPlayback(item);
 }
@@ -1795,6 +1924,7 @@ function syncVideoPlayback(item) {
   }
   if (item.playing === playing) return;
   item.playing = playing;
+  refreshVideoCard(item);
   if (playing && hasDuration(item)) {
     const [start, end] = item.loopEnabled ? rangeOf(item) : [0, 100];
     const percent = item.time / item.duration * 100;
@@ -1869,10 +1999,11 @@ function showVideoNoteEditor(item, note = null) {
     toast('Wait for the video duration before adding a note.');
     return;
   }
+  flushVideoCardSeek(item);
   setPlayback(item, false);
   editedVideoNote = { item, note };
   element('video-note-title').textContent = note ? 'Edit video note' : 'Add video note';
-  element('video-note-time').value = timeLabel(note?.time ?? item.time);
+  element('video-note-time').value = timeLabel(note?.time ?? videoCardTime(item), 3);
   element('video-note-text').value = note?.text || '';
   element('delete-video-note').hidden = !note;
   element('video-note-error').hidden = true;
