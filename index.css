@@ -120,8 +120,8 @@ i[data-icon] > svg.lucide { display: block; width: var(--frame-icon-size); heigh
 .reference img, .reference video, .reference iframe, .reference canvas { display: block; border: 0; width: 100%; height: 100%; pointer-events: none; }
 .reference :is(img, video, iframe, .web-video-canvas, .mixed-card, .model-canvas, .error-panel) { border-radius: inherit; }
 .reference img, .reference video { object-fit: contain; }
-.reference .web-video-canvas { background: var(--ui-ink); }
-.video-loading { position: absolute; inset: 0; display: grid; place-items: center; color: var(--ui-on-ink); pointer-events: none; font-size: var(--ui-text-xs); }
+.reference .web-video-canvas { background: var(--ui-surface-2); }
+.video-loading { position: absolute; inset: 0; display: grid; place-items: center; color: var(--ui-fg-muted); pointer-events: none; font-size: var(--ui-text-xs); }
 .mixed-card { height: 100%; overflow: hidden; display: grid; align-content: start; gap: var(--ui-space-1); padding: var(--ui-pad); }
 .mixed-card strong, .mixed-card small { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mixed-card small { color: var(--ui-fg-muted); font-size: var(--ui-text-xs); }
@@ -139,7 +139,9 @@ i[data-icon] > svg.lucide { display: block; width: var(--frame-icon-size); heigh
 .video-note-track { position: absolute; z-index: 2; inset-inline: var(--ui-space-2); inset-block-end: var(--ui-space-2); height: 14px; }
 .video-note-track::before { content: ""; position: absolute; inset-inline: 0; inset-block-start: 6px; height: 2px; border-radius: 1px; background: #ffffffb3; box-shadow: 0 0 0 1px #0009; pointer-events: none; }
 .video-note-marker { position: absolute; top: 50%; transform: translate(-50%, -50%); min-width: 13px; min-height: 13px; padding: 0 3px; border: 1px solid #000b; border-radius: var(--ui-radius-full); background: var(--ui-primary); color: var(--ui-on-primary); font: 9px var(--ui-font-sans); }
-.video-note-popover { position: absolute; z-index: 3; inset-inline: var(--ui-space-2); inset-block-end: var(--ui-space-7); padding: var(--ui-pad-sm); max-height: min(8rem, 90%); overflow: auto; cursor: auto; }
+.video-note-popover { position: absolute; z-index: 3; inset-inline: var(--ui-space-2); inset-block-start: calc(100% + var(--ui-space-1)); padding: var(--ui-pad-sm); max-height: 12rem; overflow: auto; cursor: auto; }
+.video-note-popover[data-side='top'] { inset-block-start: auto; inset-block-end: calc(100% + var(--ui-space-1)); }
+.video-note-popover[data-side='inside'] { inset-block-start: auto; inset-block-end: var(--ui-space-6); }
 .video-note-popover p { overflow-wrap: anywhere; white-space: pre-wrap; margin-block: var(--ui-space-1); }
 .video-note-row { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--ui-space-1); }
 .video-note-row strong { font: var(--ui-text-xs) var(--ui-font-mono); }

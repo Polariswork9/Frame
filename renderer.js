@@ -345,6 +345,7 @@ function renderView() {
   board.style.setProperty('--grid-x', (view.x % gridSize) + 'px');
   board.style.setProperty('--grid-y', (view.y % gridSize) + 'px');
   element('zoom').textContent = Math.round(view.scale * 100) + '%';
+  if (selected.size === 1) positionVideoNote(selected.values().next().value);
 }
 
 function screenPoint(event) {
@@ -1688,6 +1689,25 @@ function openVideoNotes(item, notes) {
     }
   }
   popover.hidden = false;
+  positionVideoNote(item);
+}
+
+function positionVideoNote(item) {
+  const popover = item.videoNotePopover;
+  if (!popover || popover.hidden) return;
+  const tile = item.node.getBoundingClientRect();
+  const viewport = board.getBoundingClientRect();
+  const above = tile.top - viewport.top - 8;
+  const below = viewport.bottom - tile.bottom - 8;
+  popover.style.maxHeight = '';
+  const height = popover.offsetHeight * view.scale;
+  if (Math.max(above, below) < Math.min(height, 108 * view.scale)) {
+    popover.dataset.side = 'inside';
+  } else {
+    const top = below < height && above > below;
+    popover.dataset.side = top ? 'top' : 'bottom';
+    if (height > (top ? above : below)) popover.style.maxHeight = (top ? above : below) / view.scale + 'px';
+  }
 }
 
 function applyRange(item) {
