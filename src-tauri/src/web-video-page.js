@@ -1,0 +1,162 @@
+'use strict';
+
+function startFrameVideo(config) {
+  const state = { active: true, playing: config.playing, muted: config.muted !== false, repeats: true, range: [0, 100], time: config.time };
+  const paint = document.createElement('canvas');
+  const context = paint.getContext('2d', { alpha: false });
+  let lastFrame = -1;
+  let sampleAt = 0;
+  let encoding = false;
+  let stopped = false;
+  let loadingSince = performance.now();
+  let hasFrame = false;
+  let previousVideo;
+  const encrypted = new WeakSet();
+  const observed = new WeakSet();
+  let nextSample = {};
+  const notify = data => Object.assign(nextSample, data);
+  window.frameVideoSnapshot = () => {
+    if (!nextSample.status && !nextSample.jpeg) return null;
+    const result = nextSample;
+    nextSample = {};
+    return result;
+  };
+  window.frameVideoControl = (action, value) => {
+    if (action === 'show') {
+      state.active = true;
+      loadingSince = performance.now();
+    }
+    if (action === 'hide') {
+      state.active = false;
+      previousVideo?.pause();
+    }
+    if (action === 'play') {
+      if (!state.playing && value === true && !hasFrame) loadingSince = performance.now();
+      state.playing = value === true;
+    }
+    if (action === 'mute') state.muted = value !== false;
+    if (action === 'seek') state.seek = value;
+    if (action === 'loop') {
+      state.repeats = value.enabled;
+      state.range = value.range;
+    }
+    if (action === 'close') {
+      state.active = false;
+      stopped = true;
+    }
+  };
+
+  function currentVideo() {
+    let selector = 'video';
+    if (config.provider === 'tiktok' && !location.pathname.split('/').includes(config.postId)) return null;
+    if (config.provider === 'youtube') {
+      if (new URLSearchParams(location.search).get('v') !== config.postId ||
+          document.querySelector('.html5-video-player.ad-showing, .html5-video-player.ad-interrupting')) return null;
+      selector = 'video.html5-main-video';
+    }
+    const documents = [document];
+    for (const owner of documents) {
+      if (!observed.has(owner)) {
+        observed.add(owner);
+        owner.addEventListener('encrypted', event => encrypted.add(event.target), true);
+      }
+      for (const iframe of owner.querySelectorAll('iframe')) {
+        if (iframe.contentDocument) documents.push(iframe.contentDocument);
+      }
+    }
+    return documents.flatMap(owner => [...owner.querySelectorAll(selector)])
+      .filter(video => video.clientWidth >= 50 && video.clientHeight >= 35 && video.checkVisibility())
+      .sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0];
+  }
+
+  function advance() {
+    const video = currentVideo();
+    if ((!video || previousVideo !== video || !state.active) && previousVideo) {
+      previousVideo.muted = true;
+      if (!state.active || !state.playing) previousVideo.pause();
+    }
+    if (video !== previousVideo) lastFrame = -1;
+    previousVideo = video;
+    const now = performance.now();
+    if (state.active && state.playing && !hasFrame && now - loadingSince > 25000) {
+      fail(video, 'Frame could not start a public video on this page.');
+      return;
+    }
+    if (!video) return;
+    video.muted = !hasFrame || !state.active || state.muted;
+    if (stopped || !state.active || !state.playing) {
+      if (!video.paused) video.pause();
+      if (stopped || !state.active) return;
+    }
+    if (encrypted.has(video)) {
+      fail(video, 'This video uses protected playback.');
+      return;
+    }
+    const duration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
+    if (state.time > 0 && duration) {
+      video.currentTime = Math.min(duration, state.time);
+      state.time = 0;
+    }
+    if (Number.isFinite(state.seek) && duration) {
+      video.currentTime = Math.min(100, Math.max(0, state.seek)) * duration / 100;
+      delete state.seek;
+    }
+    if (state.playing) {
+      const [start, end] = state.range.map(percent => percent * duration / 100);
+      if (duration && state.repeats && !video.seeking &&
+          (video.ended || video.currentTime < start - .12 || video.currentTime >= end)) {
+        video.currentTime = start;
+      }
+      if (video.paused && !video.ended) {
+        video.play().catch(() => {});
+      }
+    }
+    if (!video.videoWidth || !video.videoHeight) return;
+    if (now >= sampleAt) {
+      sampleAt = now + 180;
+      notify({ status: { state: 'video', width: video.videoWidth, height: video.videoHeight,
+        duration, time: video.currentTime, ended: video.ended && (!state.repeats || !duration), muted: video.muted } });
+    }
+    if (encoding || video.readyState < 2 || video.seeking || lastFrame === video.currentTime) return;
+    const scale = Math.min(1, 700 / Math.max(video.videoWidth, video.videoHeight));
+    const width = Math.max(1, Math.round(video.videoWidth * scale));
+    const height = Math.max(1, Math.round(video.videoHeight * scale));
+    if (paint.width !== width) paint.width = width;
+    if (paint.height !== height) paint.height = height;
+    try {
+      context.drawImage(video, 0, 0, width, height);
+      lastFrame = video.currentTime;
+      encoding = true;
+      paint.toBlob(blob => {
+        if (!blob || !state.active || stopped) { encoding = false; return; }
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          encoding = false;
+          if (typeof reader.result === 'string' && state.active && !stopped) {
+            hasFrame = true;
+            notify({ jpeg: reader.result.split(',')[1] });
+          }
+        };
+        reader.readAsDataURL(blob);
+      }, 'image/jpeg', .8);
+    } catch {
+      encoding = false;
+      fail(video, 'The site restricts video-only preview for this post.');
+    }
+  }
+
+  function fail(video, message) {
+    stopped = true;
+    if (video) {
+      video.muted = true;
+      video.pause();
+    }
+    notify({ status: { state: 'error', width: video?.videoWidth, height: video?.videoHeight, message } });
+  }
+
+  function tick() {
+    advance();
+    if (!stopped) setTimeout(tick, state.active ? 50 : 350);
+  }
+  tick();
+}

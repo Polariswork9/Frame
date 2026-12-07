@@ -78,5 +78,9 @@ typings/
 
 # electron forge output
 out/
+/icons/lucide.js
 
 *.purgif
+*.frame
+src-tauri/target/
+src-tauri/gen/

@@ -1,0 +1,693 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod scene;
+mod web_video;
+
+use base64::{Engine, engine::general_purpose::STANDARD};
+use rfd::{AsyncFileDialog, AsyncMessageDialog, MessageButtons, MessageDialogResult, MessageLevel};
+use scene::{Media, describe, is_board, web_url};
+use serde_json::{Value, json};
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+use tauri::menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow, WindowEvent};
+use uuid::Uuid;
+
+struct Runtime {
+    dirty: AtomicBool,
+    closing: AtomicBool,
+    recent: Mutex<Vec<PathBuf>>,
+    allowed: Mutex<HashSet<PathBuf>>,
+    previews: Mutex<HashMap<PathBuf, PathBuf>>,
+    player_origin: String,
+    profile: PathBuf,
+    client: reqwest::Client,
+}
+
+fn err(error: impl std::fmt::Display) -> String {
+    error.to_string()
+}
+fn input<'a>(value: &'a Value, key: &str) -> &'a str {
+    value.get(key).and_then(Value::as_str).unwrap_or_default()
+}
+
+fn authorize(app: &AppHandle, state: &Runtime, media: &Media, result: &mut Value) {
+    let Some(path) = media.local_path() else {
+        return;
+    };
+    if !path.is_file() {
+        return;
+    }
+    let _ = app.asset_protocol_scope().allow_file(path);
+    if media.kind == "model" {
+        if let Some(parent) = path.parent() {
+            let _ = app.asset_protocol_scope().allow_directory(parent, true);
+        }
+    }
+    if let Ok(mut paths) = state.allowed.lock() {
+        paths.insert(path.to_path_buf());
+    }
+    let ext = scene::extension(&media.path);
+    if matches!(ext.as_str(), "psd" | "tif" | "tiff") {
+        match raster_preview(app, state, path, &ext) {
+            Some(preview) => result["previewPath"] = json!(preview),
+            None => result["type"] = json!("file"),
+        }
+    }
+    if matches!(ext.as_str(), "heic" | "heif" | "heics") {
+        result["type"] = json!("file");
+    }
+}
+
+fn raster_preview(app: &AppHandle, state: &Runtime, path: &Path, ext: &str) -> Option<PathBuf> {
+    let mut previews = state.previews.lock().ok()?;
+    if let Some(cached) = previews.get(path) {
+        return Some(cached.clone());
+    }
+    let pixels = if ext == "psd" {
+        let data = fs::read(path).ok()?;
+        let doc = psd::Psd::from_bytes(&data).ok()?;
+        image::DynamicImage::ImageRgba8(image::RgbaImage::from_raw(
+            doc.width(),
+            doc.height(),
+            doc.rgba(),
+        )?)
+    } else {
+        image::ImageReader::open(path)
+            .ok()?
+            .with_guessed_format()
+            .ok()?
+            .decode()
+            .ok()?
+    };
+    let folder = state.profile.join("previews");
+    fs::create_dir_all(&folder).ok()?;
+    let file = folder.join(format!("{}.png", Uuid::new_v4()));
+    if pixels.width() > 1800 || pixels.height() > 1800 {
+        pixels.thumbnail(1800, 1800).save(&file).ok()?;
+    } else {
+        pixels.save(&file).ok()?;
+    }
+    app.asset_protocol_scope().allow_file(&file).ok()?;
+    previews.insert(path.to_path_buf(), file.clone());
+    Some(file)
+}
+
+fn playable(app: &AppHandle, state: &Runtime, media: Media) -> Value {
+    let mut result = json!(media);
+    authorize(app, state, &media, &mut result);
+    result
+}
+
+fn media_paths(app: &AppHandle, state: &Runtime, paths: &[PathBuf]) -> Vec<Value> {
+    paths
+        .iter()
+        .filter(|path| path.is_file() && !is_board(path))
+        .filter_map(|path| {
+            let media = describe(&path.to_string_lossy(), None, None)?;
+            Some(playable(app, state, media))
+        })
+        .collect()
+}
+
+fn remember(state: &Runtime, path: &Path) {
+    if let Ok(mut recent) = state.recent.lock() {
+        recent.retain(|entry| entry != path);
+        recent.insert(0, path.to_path_buf());
+        recent.truncate(8);
+        let _ = fs::create_dir_all(&state.profile);
+        if let Ok(data) = serde_json::to_vec(&*recent) {
+            let _ = fs::write(state.profile.join("recent.json"), data);
+        }
+    }
+}
+
+fn board_items(
+    app: &AppHandle,
+    state: &Runtime,
+    data: &Value,
+    directory: Option<&Path>,
+) -> Result<Vec<Value>, String> {
+    Ok(scene::items(data, directory)?
+        .into_iter()
+        .map(|(mut item, media)| {
+            if let Some(media) = media {
+                authorize(app, state, &media, &mut item);
+            }
+            item
+        })
+        .collect())
+}
+
+fn open_board(app: &AppHandle, state: &Runtime, path: &Path) -> Result<Value, String> {
+    if !is_board(path) {
+        return Err("Choose a .frame or .purgif board.".into());
+    }
+    let data: Value = serde_json::from_reader(fs::File::open(path).map_err(err)?).map_err(err)?;
+    let elements = board_items(app, state, &data, path.parent())?;
+    remember(state, path);
+    let skipped = data["elements"]
+        .as_array()
+        .map_or(0, Vec::len)
+        .saturating_sub(elements.len());
+    let scale = data["currentScale"]
+        .as_f64()
+        .unwrap_or(1.0)
+        .clamp(0.01, 8.0);
+    Ok(json!({"filePath":path, "scene":{
+        "elements":elements, "skipped":skipped, "currentScale":scale,
+        "translate":{
+            "translateX":data["translate"]["translateX"].as_f64().unwrap_or(0.0),
+            "translateY":data["translate"]["translateY"].as_f64().unwrap_or(0.0)
+        }
+    }}))
+}
+
+async fn save_board(state: &Runtime, value: &Value) -> Result<Value, String> {
+    let previous = PathBuf::from(input(value, "path"));
+    let mut path = previous.clone();
+    if value["saveAs"].as_bool().unwrap_or(false)
+        || scene::extension(&path.to_string_lossy()) != "frame"
+    {
+        let mut dialog = AsyncFileDialog::new()
+            .set_title("Save board")
+            .add_filter("Frame board", &["frame"])
+            .set_file_name(format!(
+                "{}.frame",
+                previous
+                    .file_stem()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("Untitled board")
+            ));
+        if let Some(parent) = previous.parent().filter(|path| path.is_dir()) {
+            dialog = dialog.set_directory(parent);
+        }
+        let Some(selected) = dialog.save_file().await else {
+            return Ok(Value::Null);
+        };
+        path = selected.path().to_path_buf();
+        if scene::extension(&path.to_string_lossy()) != "frame" {
+            path.set_extension("frame");
+        }
+    }
+    let temp = path.with_file_name(format!(".{}.tmp", Uuid::new_v4()));
+    let write = (|| {
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)?;
+        serde_json::to_writer(&mut file, &value["scene"])?;
+        file.flush()?;
+        drop(file);
+        fs::rename(&temp, &path)
+    })();
+    if let Err(error) = write {
+        let _ = fs::remove_file(&temp);
+        return Err(err(error));
+    }
+    remember(state, &path);
+    Ok(json!(path))
+}
+
+async fn resolve_link(
+    state: &Runtime,
+    link: &str,
+    hint: Option<&str>,
+) -> Result<Option<Media>, String> {
+    let Some(mut url) = web_url(link.trim()) else {
+        return Ok(None);
+    };
+    if let Some(media) = describe(url.as_str(), hint, None) {
+        return Ok(Some(media));
+    }
+    if scene::short_tiktok_url(&url) {
+        for _ in 0..5 {
+            let Ok(response) = state.client.get(url.clone()).send().await else {
+                break;
+            };
+            let Some(target) = response
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|value| value.to_str().ok())
+            else {
+                break;
+            };
+            let Ok(next) = url.join(target) else {
+                break;
+            };
+            url = next;
+            if url.scheme() != "https" {
+                break;
+            }
+            if let Some(media) =
+                describe(url.as_str(), None, None).filter(|media| media.kind == "tiktok")
+            {
+                return Ok(Some(media));
+            }
+            if !scene::short_tiktok_url(&url) {
+                break;
+            }
+        }
+        // A browser can still follow a share page that needs JavaScript or cookies.
+        return Ok(describe(link.trim(), Some("webvideo"), None));
+    }
+    let original = url.clone();
+    for _ in 0..4 {
+        let Ok(response) = state.client.head(url.clone()).send().await else {
+            break;
+        };
+        if response.status().is_success() {
+            let kind = response
+                .headers()
+                .get(reqwest::header::CONTENT_TYPE)
+                .and_then(|value| value.to_str().ok())
+                .and_then(|value| value.split('/').next())
+                .filter(|value| matches!(*value, "image" | "video" | "audio" | "model"));
+            if let Some(media) = kind.and_then(|kind| describe(original.as_str(), Some(kind), None))
+            {
+                return Ok(Some(media));
+            }
+            break;
+        }
+        if !response.status().is_redirection() {
+            break;
+        }
+        let Some(next) = response
+            .headers()
+            .get(reqwest::header::LOCATION)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|target| url.join(target).ok())
+            .filter(scene::public_video_url)
+        else {
+            break;
+        };
+        url = next;
+        if let Some(media) = describe(url.as_str(), None, None) {
+            if media.src.is_some() {
+                return Ok(describe(original.as_str(), Some(&media.kind), None));
+            }
+            return Ok(Some(media));
+        }
+    }
+    Ok(describe(original.as_str(), Some("webvideo"), None))
+}
+
+async fn discard(action: &str) -> bool {
+    let result = AsyncMessageDialog::new()
+        .set_title("Unsaved board")
+        .set_description("This board has unsaved changes.")
+        .set_level(MessageLevel::Warning)
+        .set_buttons(MessageButtons::OkCancelCustom(
+            action.into(),
+            "Keep editing".into(),
+        ))
+        .show()
+        .await;
+    result == MessageDialogResult::Ok
+        || matches!(result, MessageDialogResult::Custom(choice) if choice == action)
+}
+
+fn window_state(window: &WebviewWindow) -> Value {
+    json!({"pinned":window.is_always_on_top().unwrap_or(false), "maximized":window.is_maximized().unwrap_or(false)})
+}
+
+fn popup(window: &WebviewWindow, state: &Runtime, value: &Value) -> Result<(), String> {
+    let options = &value["options"];
+    let mut menu = MenuBuilder::new(window);
+    if input(value, "kind") == "board" {
+        menu = menu.text("new", "New board").text("open", "Open board…");
+        let recent = state.recent.lock().map_err(err)?;
+        if !recent.is_empty() {
+            let mut submenu = SubmenuBuilder::new(window, "Open recent");
+            for (index, path) in recent.iter().enumerate() {
+                submenu = submenu.text(
+                    format!("recent:{index}"),
+                    path.file_name().unwrap_or_default().to_string_lossy(),
+                );
+            }
+            menu = menu.item(&submenu.build().map_err(err)?);
+        }
+        let undo = MenuItemBuilder::with_id("undo", "Undo")
+            .enabled(options["canUndo"].as_bool() == Some(true))
+            .build(window)
+            .map_err(err)?;
+        let redo = MenuItemBuilder::with_id("redo", "Redo")
+            .enabled(options["canRedo"].as_bool() == Some(true))
+            .build(window)
+            .map_err(err)?;
+        menu = menu
+            .separator()
+            .item(&undo)
+            .item(&redo)
+            .separator()
+            .text("save", "Save board")
+            .text("save-as", "Save board as…");
+    } else {
+        menu = menu
+            .text("paste", "Paste")
+            .text("media", "Add media…")
+            .text("link", "Add link…")
+            .text("note", "Add note…")
+            .separator();
+        if options["selected"].as_bool() == Some(true) {
+            menu = menu
+                .text("copy", "Copy references")
+                .text("duplicate", "Duplicate references")
+                .text("delete", "Delete reference");
+        }
+        if options["video"].as_bool() == Some(true) {
+            menu = menu.text("trim", "Edit video loop…");
+        }
+        if options["note"].as_bool() == Some(true) {
+            menu = menu.text("note-edit", "Edit note…");
+        }
+        menu = menu.separator().text("fit", "Fit board to window");
+    }
+    let menu = menu.build().map_err(err)?;
+    window
+        .popup_menu_at(
+            &menu,
+            tauri::LogicalPosition::new(
+                options["x"].as_f64().unwrap_or(0.0),
+                options["y"].as_f64().unwrap_or(0.0),
+            ),
+        )
+        .map_err(err)
+}
+
+#[cfg(windows)]
+fn copy_refs(elements: &Value) -> Result<(), String> {
+    use clipboard_win::{formats::RawData, register_format, set_clipboard};
+    let format =
+        register_format("application/x-frame-references").ok_or("Clipboard format unavailable.")?;
+    let contents =
+        serde_json::to_vec(&json!({"format":"frame","elements":elements})).map_err(err)?;
+    set_clipboard(RawData(format.get()), contents).map_err(err)
+}
+
+#[cfg(not(windows))]
+fn copy_refs(elements: &Value) -> Result<(), String> {
+    let mut clipboard = arboard::Clipboard::new().map_err(err)?;
+    clipboard
+        .set_text(json!({"format":"frame","elements":elements}).to_string())
+        .map_err(err)
+}
+
+async fn paste(app: &AppHandle, state: &Runtime) -> Result<Value, String> {
+    #[cfg(windows)]
+    {
+        use clipboard_win::{
+            formats::{FileList, RawData},
+            get_clipboard, register_format,
+        };
+        if let Some(format) = register_format("application/x-frame-references") {
+            if let Ok(contents) = get_clipboard::<Vec<u8>, _>(RawData(format.get())) {
+                if let Ok(value) = serde_json::from_slice::<Value>(&contents) {
+                    return Ok(json!({"items":board_items(app,state,&value,None)?}));
+                }
+            }
+        }
+        if let Ok(files) = get_clipboard::<Vec<PathBuf>, _>(FileList) {
+            if let Some(first) = media_paths(app, state, &files).into_iter().next() {
+                return Ok(first);
+            }
+        }
+    }
+    let mut clipboard = arboard::Clipboard::new().map_err(err)?;
+    if let Ok(image) = clipboard.get_image() {
+        let mut bytes = Vec::new();
+        let mut encoder = png::Encoder::new(&mut bytes, image.width as u32, image.height as u32);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder
+            .write_header()
+            .map_err(err)?
+            .write_image_data(&image.bytes)
+            .map_err(err)?;
+        return Ok(json!(describe(
+            &format!("data:image/png;base64,{}", STANDARD.encode(bytes)),
+            None,
+            None
+        )));
+    }
+    let text = clipboard.get_text().unwrap_or_default();
+    drop(clipboard);
+    if web_url(text.trim()).is_some() {
+        Ok(json!(resolve_link(state, &text, None).await?))
+    } else {
+        Ok(json!(describe(&text, Some("text"), None)))
+    }
+}
+
+#[tauri::command]
+async fn frame_request(
+    window: WebviewWindow,
+    state: State<'_, Runtime>,
+    action: String,
+    payload: Value,
+) -> Result<Value, String> {
+    if window.label() != "main" {
+        return Err("Unavailable outside the Frame canvas.".into());
+    }
+    let app = window.app_handle();
+    let state: &Runtime = &state;
+    match action.as_str() {
+        "window-state" => Ok(window_state(&window)),
+        "window-bounds" => {
+            let pos = window.outer_position().map_err(err)?;
+            Ok(json!({"x":pos.x,"y":pos.y,"scale":window.scale_factor().unwrap_or(1.0)}))
+        }
+        "window-move" => {
+            if let (Some(x), Some(y)) = (payload["x"].as_f64(), payload["y"].as_f64()) {
+                window
+                    .set_position(tauri::PhysicalPosition::new(
+                        x.round() as i32,
+                        y.round() as i32,
+                    ))
+                    .map_err(err)?;
+            }
+            Ok(Value::Null)
+        }
+        "window-action" => {
+            match input(&payload, "action") {
+                "minimize" => window.minimize().map_err(err)?,
+                "maximize" => {
+                    if window.is_maximized().map_err(err)? {
+                        window.unmaximize().map_err(err)?;
+                    } else {
+                        window.maximize().map_err(err)?;
+                    }
+                }
+                "pin" => window
+                    .set_always_on_top(!window.is_always_on_top().unwrap_or(false))
+                    .map_err(err)?,
+                "drag" => window.start_dragging().map_err(err)?,
+                "close" => {
+                    if !state.dirty.load(Ordering::Relaxed) || discard("Close without saving").await
+                    {
+                        state.closing.store(true, Ordering::Relaxed);
+                        web_video::close_all(app);
+                        window.close().map_err(err)?;
+                    }
+                    return Ok(Value::Null);
+                }
+                _ => {}
+            };
+            let _ = window.emit("frame-window-state", window_state(&window));
+            Ok(Value::Null)
+        }
+        "dirty" => {
+            state.dirty.store(
+                payload["value"].as_bool().unwrap_or(false),
+                Ordering::Relaxed,
+            );
+            Ok(Value::Null)
+        }
+        "discard" => Ok(json!(discard(input(&payload, "action")).await)),
+        "origin" => Ok(json!(state.player_origin)),
+        "select-board" => match AsyncFileDialog::new()
+            .set_title("Open board")
+            .add_filter("Frame and AnimRef boards", &["frame", "purgif"])
+            .pick_file()
+            .await
+        {
+            Some(file) => open_board(app, state, file.path()),
+            None => Ok(Value::Null),
+        },
+        "open-board" => open_board(app, state, Path::new(input(&payload, "path"))),
+        "save-board" => save_board(state, &payload).await,
+        "select-media" => {
+            let files = AsyncFileDialog::new()
+                .set_title("Add media or files")
+                .pick_files()
+                .await
+                .unwrap_or_default();
+            let paths: Vec<_> = files
+                .into_iter()
+                .map(|file| file.path().to_path_buf())
+                .collect();
+            Ok(json!(media_paths(app, state, &paths)))
+        }
+        "drop-files" => {
+            let paths: Vec<PathBuf> =
+                serde_json::from_value(payload["paths"].clone()).unwrap_or_default();
+            let board = paths.iter().find(|path| is_board(path) && path.is_file());
+            let items = media_paths(app, state, &paths);
+            Ok(
+                json!({"board":board,"skipped":paths.len().saturating_sub(items.len()+usize::from(board.is_some())),"items":items}),
+            )
+        }
+        "resolve-link" => Ok(json!(
+            resolve_link(state, input(&payload, "link"), payload["hint"].as_str()).await?
+        )),
+        "copy" => {
+            copy_refs(&payload["elements"])?;
+            Ok(Value::Null)
+        }
+        "paste" => paste(app, state).await,
+        "menu" => {
+            popup(&window, state, &payload)?;
+            Ok(Value::Null)
+        }
+        "open-file" => {
+            let path = PathBuf::from(input(&payload, "path"));
+            if !state.allowed.lock().map_err(err)?.contains(&path) {
+                return Err("Choose this file from the board first.".into());
+            }
+            open::that_detached(path).map_err(err)?;
+            Ok(Value::Null)
+        }
+        "web-video-control" => {
+            web_video::control(app, &payload)?;
+            Ok(Value::Null)
+        }
+        "web-video-panel" => {
+            web_video::open_panel(app, input(&payload, "link"))?;
+            Ok(Value::Null)
+        }
+        _ => Err("Unknown Frame action.".into()),
+    }
+}
+
+fn player_server() -> Result<String, String> {
+    let server = tiny_http::Server::http("127.0.0.1:0").map_err(err)?;
+    let address = server
+        .server_addr()
+        .to_ip()
+        .ok_or("Could not open local player.")?;
+    std::thread::spawn(move || {
+        for request in server.incoming_requests() {
+            let asset = match request.url().split('?').next() {
+                Some("/youtube.html") => Some((include_str!("../../youtube.html"), "text/html")),
+                Some("/youtube.js") => Some((include_str!("../../youtube.js"), "text/javascript")),
+                Some("/youtube.css") => Some((include_str!("../../youtube.css"), "text/css")),
+                _ => None,
+            };
+            let response = if let Some((content, mime)) =
+                asset.filter(|_| request.method() == &tiny_http::Method::Get)
+            {
+                tiny_http::Response::from_string(content)
+                    .with_header(tiny_http::Header::from_bytes("Content-Type",format!("{mime}; charset=utf-8")).unwrap())
+                    .with_header(tiny_http::Header::from_bytes("Content-Security-Policy","default-src 'none'; script-src 'self' https://www.youtube.com https://s.ytimg.com; style-src 'self'; frame-src https://www.youtube.com; base-uri 'none'").unwrap())
+                    .with_header(tiny_http::Header::from_bytes("Referrer-Policy","strict-origin-when-cross-origin").unwrap())
+            } else {
+                tiny_http::Response::from_string("").with_status_code(404)
+            };
+            let _ = request.respond(response);
+        }
+    });
+    Ok(format!("http://{address}"))
+}
+
+fn main() {
+    tauri::Builder::default()
+        .setup(|app| {
+            let origin = player_server().map_err(std::io::Error::other)?;
+            let profile = app.path().app_local_data_dir()?;
+            let recent = fs::read(profile.join("recent.json"))
+                .ok()
+                .and_then(|data| serde_json::from_slice(&data).ok())
+                .unwrap_or_default();
+            app.manage(Runtime {
+                dirty: false.into(),
+                closing: false.into(),
+                recent: Mutex::new(recent),
+                allowed: Mutex::new(HashSet::new()),
+                previews: Mutex::new(HashMap::new()),
+                player_origin: origin,
+                profile,
+                client: reqwest::Client::builder()
+                    .timeout(Duration::from_secs(6))
+                    .redirect(reqwest::redirect::Policy::none())
+                    .build()?,
+            });
+            Ok(())
+        })
+        .on_menu_event(|app, event| {
+            let command = event.id().as_ref();
+            if let Some(index) = command
+                .strip_prefix("recent:")
+                .and_then(|s| s.parse::<usize>().ok())
+            {
+                let state = app.state::<Runtime>();
+                if let Ok(recent) = state.recent.lock() {
+                    if let Some(path) = recent.get(index) {
+                        let _ = app.emit_to(
+                            "main",
+                            "frame-command",
+                            json!({"command":"open-path","value":path}),
+                        );
+                    }
+                }
+            } else {
+                let _ = app.emit_to("main", "frame-command", json!({"command":command}));
+            }
+        })
+        .on_window_event(|window, event| {
+            if window.label() != "main" {
+                return;
+            }
+            match event {
+                WindowEvent::CloseRequested { api, .. } => {
+                    let state = window.state::<Runtime>();
+                    if state.dirty.load(Ordering::Relaxed) && !state.closing.load(Ordering::Relaxed)
+                    {
+                        api.prevent_close();
+                        let _ = window.emit("frame-command", json!({"command":"close"}));
+                    } else {
+                        let app = window.app_handle().clone();
+                        std::thread::spawn(move || web_video::close_all(&app));
+                    }
+                }
+                WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, position }) => {
+                    let scale = window.scale_factor().unwrap_or(1.0);
+                    let point = position.to_logical::<f64>(scale);
+                    let _ = window.emit(
+                        "frame-files-dropped",
+                        json!({"paths":paths,"x":point.x,"y":point.y}),
+                    );
+                }
+                WindowEvent::Resized(_) => {
+                    if let Some(main) = window.app_handle().get_webview_window("main") {
+                        let _ = main.emit("frame-window-state", window_state(&main));
+                    }
+                }
+                _ => {}
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            frame_request,
+            web_video::start_web_video
+        ])
+        .run(tauri::generate_context!())
+        .expect("Frame could not start");
+}

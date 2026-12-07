@@ -1,0 +1,22 @@
+import {
+  createElement, ArrowUpRight, ChevronDown, Circle, CircleHelp, Copy, Focus, FolderOpen, Grid2x2,
+  Highlighter, ImagePlus, Link2, Maximize, Minimize, Minus, Pause, Pencil, Pin, PinOff, Play, Plus,
+  RectangleHorizontal, Repeat2, RotateCw, Save, Shapes, SkipBack, Trash2, Type, Volume2, VolumeX, X,
+  ZoomIn, ZoomOut,
+} from 'lucide';
+
+const controls = {
+  chevron: ChevronDown, pin: PinOff, 'pin-active': Pin, minus: Minus, square: Maximize,
+  restore: Minimize, close: X, pen: Pencil, marker: Highlighter, note: Type, shape: Shapes,
+  rectangle: RectangleHorizontal, ellipse: Circle, arrow: ArrowUpRight, folder: FolderOpen,
+  save: Save, link: Link2, plus: Plus, 'add-media': ImagePlus, grid: Grid2x2, fit: Focus,
+  help: CircleHelp, copy: Copy, trash: Trash2, repeat: Repeat2, play: Play, pause: Pause,
+  restart: SkipBack, reload: RotateCw, 'sound-on': Volume2, 'sound-off': VolumeX,
+  'zoom-in': ZoomIn, 'zoom-out': ZoomOut,
+};
+
+export function mount(target, name) {
+  if (target.dataset.icon === name && target.firstElementChild) return;
+  target.dataset.icon = name;
+  target.replaceChildren(createElement(controls[name], { class: 'lucide', 'aria-hidden': 'true' }));
+}

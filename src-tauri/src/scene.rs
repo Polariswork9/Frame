@@ -1,0 +1,380 @@
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use url::Url;
+
+const IMAGES: &[&str] = &[
+    "png", "jpg", "jpeg", "gif", "webp", "avif", "svg", "bmp", "ico", "apng", "jfif", "tif",
+    "tiff", "psd", "heic", "heif", "heics",
+];
+const VIDEO: &[&str] = &["mp4", "webm", "mov", "m4v", "ogv", "ogg"];
+const AUDIO: &[&str] = &[
+    "mp3", "aac", "m4a", "wav", "flac", "aiff", "aif", "caf", "opus", "oga",
+];
+const MODELS: &[&str] = &["glb", "gltf", "fbx", "obj", "stl", "ply", "usdz", "3mf"];
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Media {
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub path: String,
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub src: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub video_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
+}
+
+impl Media {
+    fn new(kind: &str, path: impl Into<String>, name: impl Into<String>) -> Self {
+        Self {
+            kind: kind.to_owned(),
+            path: path.into(),
+            name: name.into(),
+            src: None,
+            video_id: None,
+            size: None,
+        }
+    }
+    pub fn local_path(&self) -> Option<&Path> {
+        (self.src.is_none()
+            && !matches!(
+                self.kind.as_str(),
+                "text" | "youtube" | "tiktok" | "webvideo" | "drawing"
+            ))
+        .then(|| Path::new(&self.path))
+    }
+}
+
+pub fn extension(path: &str) -> String {
+    Path::new(path)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+}
+
+pub fn is_board(path: &Path) -> bool {
+    matches!(
+        extension(&path.to_string_lossy()).as_str(),
+        "frame" | "purgif"
+    )
+}
+
+pub fn media_kind(location: &str) -> Option<&'static str> {
+    let ext = extension(location);
+    if IMAGES.contains(&ext.as_str()) {
+        Some("image")
+    } else if VIDEO.contains(&ext.as_str()) {
+        Some("video")
+    } else if AUDIO.contains(&ext.as_str()) {
+        Some("audio")
+    } else if MODELS.contains(&ext.as_str()) {
+        Some("model")
+    } else {
+        None
+    }
+}
+
+pub fn web_url(value: &str) -> Option<Url> {
+    Url::parse(value)
+        .ok()
+        .filter(|url| matches!(url.scheme(), "http" | "https"))
+}
+
+fn youtube_id(url: &Url) -> Option<String> {
+    let host = url
+        .host_str()?
+        .trim_start_matches("www.")
+        .trim_start_matches("m.");
+    let parts: Vec<_> = url.path_segments()?.collect();
+    let id = match host {
+        "youtu.be" => parts.first().copied().map(str::to_owned),
+        "youtube.com" | "youtube-nocookie.com" if parts.first() == Some(&"watch") => url
+            .query_pairs()
+            .find(|(key, _)| key == "v")
+            .map(|(_, value)| value.into_owned()),
+        "youtube.com" | "youtube-nocookie.com"
+            if matches!(
+                parts.first().copied(),
+                Some("embed" | "shorts" | "live" | "v")
+            ) =>
+        {
+            parts.get(1).map(|id| id.to_string())
+        }
+        _ => None,
+    }?;
+    (id.len() == 11
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')))
+    .then_some(id)
+}
+
+fn tiktok_id(url: &Url) -> Option<String> {
+    if !matches!(
+        url.host_str(),
+        Some("tiktok.com" | "www.tiktok.com" | "m.tiktok.com")
+    ) {
+        return None;
+    }
+    let parts: Vec<_> = url
+        .path_segments()?
+        .filter(|part| !part.is_empty())
+        .collect();
+    let id = match parts.as_slice() {
+        [user, "video", id] if user.starts_with('@') => *id,
+        ["video", id] | ["player", "v1", id] | ["embed", "v2", id] => *id,
+        _ => return None,
+    };
+    ((15..=22).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_digit())).then(|| id.to_owned())
+}
+
+pub fn short_tiktok_url(url: &Url) -> bool {
+    matches!(url.host_str(), Some("vm.tiktok.com" | "vt.tiktok.com"))
+        || matches!(
+            url.host_str(),
+            Some("tiktok.com" | "www.tiktok.com" | "m.tiktok.com")
+        ) && url.path().starts_with("/t/")
+}
+
+pub fn tiktok_page(media: &Media) -> Option<Url> {
+    let original = web_url(&media.path)?;
+    let post = media.video_id.as_ref()?;
+    let pathname = if original.path().starts_with("/@") {
+        original.path().to_owned()
+    } else {
+        format!("/@_/video/{post}")
+    };
+    Url::parse(&format!("https://www.tiktok.com{pathname}")).ok()
+}
+
+pub fn public_video_url(url: &Url) -> bool {
+    if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
+        return false;
+    }
+    match url.host() {
+        Some(url::Host::Domain(host)) => {
+            let host = host.trim_end_matches('.');
+            host.contains('.')
+                && !host.ends_with(".local")
+                && !host.ends_with(".localhost")
+                && !host.ends_with(".internal")
+                && !host.ends_with(".test")
+        }
+        _ => false,
+    }
+}
+
+pub fn platform_video_page(url: &Url) -> Option<(&'static str, Url)> {
+    let host = url.host_str()?.trim_start_matches("www.");
+    let parts: Vec<_> = url
+        .path_segments()?
+        .filter(|part| !part.is_empty())
+        .collect();
+    if matches!(host, "vimeo.com" | "player.vimeo.com") {
+        let (id, path_hash) = match parts.as_slice() {
+            [id, hash]
+                if host == "vimeo.com" && hash.bytes().all(|byte| byte.is_ascii_hexdigit()) =>
+            {
+                (*id, Some(*hash))
+            }
+            [.., id] => (*id, None),
+            [] => return None,
+        };
+        if id.len() >= 6 && id.bytes().all(|byte| byte.is_ascii_digit()) {
+            let mut player = Url::parse(&format!("https://player.vimeo.com/video/{id}")).ok()?;
+            player
+                .query_pairs_mut()
+                .append_pair("autoplay", "1")
+                .append_pair("muted", "1");
+            if let Some((_, hash)) = url.query_pairs().find(|(key, _)| key == "h") {
+                player.query_pairs_mut().append_pair("h", &hash);
+            } else if let Some(hash) = path_hash {
+                player.query_pairs_mut().append_pair("h", hash);
+            }
+            return Some(("Vimeo video", player));
+        }
+    }
+    if host == "dai.ly" || host == "dailymotion.com" && parts.contains(&"video") {
+        let id = parts.last()?.split('_').next()?;
+        if id.len() >= 5 && id.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+            let mut player =
+                Url::parse(&format!("https://www.dailymotion.com/embed/video/{id}")).ok()?;
+            player
+                .query_pairs_mut()
+                .append_pair("autoplay", "1")
+                .append_pair("mute", "1");
+            return Some(("Dailymotion video", player));
+        }
+    }
+    None
+}
+
+pub fn describe(value: &str, hint: Option<&str>, directory: Option<&Path>) -> Option<Media> {
+    let input = value.trim();
+    if input.is_empty() {
+        return None;
+    }
+    if hint == Some("text") {
+        return Some(Media::new("text", value, "Note"));
+    }
+    if input.starts_with("data:image/") {
+        let mut media = Media::new("image", input, "Pasted image");
+        media.src = Some(input.to_owned());
+        return Some(media);
+    }
+    if let Some(url) = web_url(input) {
+        for (kind, name, id) in [
+            ("youtube", "YouTube video", youtube_id(&url)),
+            ("tiktok", "TikTok video", tiktok_id(&url)),
+        ] {
+            if let Some(id) = id {
+                let mut media = Media::new(kind, url.as_str(), name);
+                media.video_id = Some(id);
+                return Some(media);
+            }
+        }
+        if let Some((name, _)) = platform_video_page(&url) {
+            return Some(Media::new("webvideo", url.as_str(), name));
+        }
+        if hint == Some("webvideo") && public_video_url(&url) {
+            return Some(Media::new("webvideo", url.as_str(), url.host_str()?));
+        }
+        let kind = media_kind(url.path()).or_else(|| match hint {
+            Some("image" | "img" | "dataURL" | "filePath") => Some("image"),
+            Some("video") => Some("video"),
+            Some("audio") => Some("audio"),
+            Some("model") => Some("model"),
+            _ => None,
+        })?;
+        let name = url
+            .path_segments()
+            .and_then(|mut parts| parts.next_back())
+            .filter(|part| !part.is_empty())
+            .or(url.host_str())
+            .unwrap_or("Media");
+        let mut media = Media::new(kind, url.as_str(), name);
+        media.src = Some(url.to_string());
+        return Some(media);
+    }
+    let local = if input.starts_with("file:") {
+        Url::parse(input).ok()?.to_file_path().ok()?
+    } else if Path::new(input).is_absolute() {
+        PathBuf::from(input)
+    } else {
+        directory?.join(input)
+    };
+    let path = local.to_string_lossy();
+    let kind = media_kind(&path).unwrap_or("file");
+    let name = local.file_name()?.to_string_lossy();
+    let mut media = Media::new(kind, path, name);
+    media.size = local
+        .metadata()
+        .ok()
+        .filter(|meta| meta.is_file())
+        .map(|meta| meta.len());
+    Some(media)
+}
+
+pub fn items(
+    value: &Value,
+    directory: Option<&Path>,
+) -> Result<Vec<(Value, Option<Media>)>, String> {
+    let entries = value
+        .get("elements")
+        .and_then(Value::as_array)
+        .ok_or("This file is not a Frame or AnimRef board.")?;
+    if value
+        .get("format")
+        .and_then(Value::as_str)
+        .is_some_and(|format| format != "frame")
+    {
+        return Err("This file is not a Frame or AnimRef board.".into());
+    }
+    if value.get("version").and_then(Value::as_u64).unwrap_or(1) > 1 {
+        return Err("This board requires a newer version of Frame.".into());
+    }
+    Ok(entries
+        .iter()
+        .filter_map(|entry| {
+            let kind = entry.get("type").and_then(Value::as_str);
+            let media = match kind {
+                Some("drawing")
+                    if entry
+                        .get("points")
+                        .and_then(Value::as_array)
+                        .is_some_and(|points| !points.is_empty()) =>
+                {
+                    None
+                }
+                _ => Some(describe(entry.get("path")?.as_str()?, kind, directory)?),
+            };
+            let mut result = if let Some(media) = &media {
+                json!(media)
+            } else {
+                entry.clone()
+            };
+            for dimension in ["x", "y", "width", "height"] {
+                if let Some(number) = entry
+                    .get(dimension)
+                    .and_then(Value::as_f64)
+                    .filter(|number| number.is_finite())
+                {
+                    if !matches!(dimension, "width" | "height") || number > 0.0 {
+                        result[dimension] = json!(number);
+                    }
+                }
+            }
+            result["x"] = result
+                .get("x")
+                .filter(|value| value.is_number())
+                .cloned()
+                .unwrap_or(json!(0));
+            result["y"] = result
+                .get("y")
+                .filter(|value| value.is_number())
+                .cloned()
+                .unwrap_or(json!(0));
+            let ranges: Vec<Value> = entry
+                .get("loopPairs")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter(|pair| {
+                    let Some(pair) = pair.as_array().filter(|pair| pair.len() == 2) else {
+                        return false;
+                    };
+                    match (pair[0].as_f64(), pair[1].as_f64()) {
+                        (Some(start), Some(end)) => start >= 0.0 && end <= 100.0 && start < end,
+                        _ => false,
+                    }
+                })
+                .cloned()
+                .collect();
+            let ranges = if ranges.is_empty() {
+                vec![json!([0, 100])]
+            } else {
+                ranges
+            };
+            result["activeLoopPair"] = json!(
+                entry
+                    .get("activeLoopPair")
+                    .and_then(Value::as_u64)
+                    .filter(|index| *index < ranges.len() as u64)
+                    .unwrap_or(0)
+            );
+            result["loopPairs"] = json!(ranges);
+            result["loopEnabled"] = json!(
+                entry
+                    .get("loopEnabled")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true)
+            );
+            Some((result, media))
+        })
+        .collect())
+}

@@ -1,0 +1,19 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Frame",
+  "version": "2.0.6",
+  "identifier": "studio.frame.reference",
+  "build": { "frontendDist": "../out/ui", "beforeBuildCommand": "node scripts/build-ui.mjs" },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [{
+      "label": "main", "title": "Frame", "width": 1120, "height": 760,
+      "minWidth": 520, "minHeight": 440, "decorations": false,
+      "backgroundColor": "#1b1b1b", "alwaysOnTop": true, "dragDropEnabled": true
+    }],
+    "security": {
+      "assetProtocol": { "enable": true, "scope": [] }
+    }
+  },
+  "bundle": { "active": false, "icon": ["icons/icon.ico", "icons/icon.png"] }
+}

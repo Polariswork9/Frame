@@ -1,0 +1,289 @@
+use base64::{Engine, engine::general_purpose::STANDARD};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    collections::HashMap,
+    sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+use tauri::{
+    AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    ipc::{Channel, Response},
+};
+
+use crate::{err, input, scene};
+
+#[cfg(windows)]
+use {webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_8, windows_core::Interface};
+
+#[derive(Clone, Serialize)]
+struct Status {
+    id: u32,
+    status: Value,
+}
+
+#[derive(Deserialize)]
+struct VideoSample {
+    status: Option<Value>,
+    jpeg: Option<String>,
+}
+
+fn active_players() -> &'static Mutex<HashMap<u32, Arc<AtomicBool>>> {
+    static PLAYERS: OnceLock<Mutex<HashMap<u32, Arc<AtomicBool>>>> = OnceLock::new();
+    PLAYERS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn label(id: u32) -> String {
+    format!("web-video-canvas-{id}")
+}
+
+fn page(link: &str) -> Result<(url::Url, scene::Media), String> {
+    let media = scene::describe(link, Some("webvideo"), None)
+        .filter(|media| matches!(media.kind.as_str(), "youtube" | "tiktok" | "webvideo"))
+        .ok_or("Choose a public video URL.")?;
+    let original = scene::web_url(&media.path).ok_or("Invalid video URL.")?;
+    let url = match media.kind.as_str() {
+        "tiktok" => scene::tiktok_page(&media).ok_or("Invalid TikTok video URL.")?,
+        "youtube" => {
+            let mut page = url::Url::parse("https://www.youtube.com/watch").map_err(err)?;
+            page.query_pairs_mut().append_pair(
+                "v",
+                media
+                    .video_id
+                    .as_deref()
+                    .ok_or("Missing YouTube video ID.")?,
+            );
+            page
+        }
+        _ => scene::platform_video_page(&original)
+            .map(|(_, page)| page)
+            .unwrap_or(original),
+    };
+    Ok((url, media))
+}
+
+fn allowed(url: &url::Url, provider: &str) -> bool {
+    if !scene::public_video_url(url) {
+        return false;
+    }
+    match provider {
+        "tiktok" => matches!(
+            url.host_str(),
+            Some("www.tiktok.com" | "m.tiktok.com" | "tiktok.com")
+        ),
+        "youtube" => matches!(
+            url.host_str(),
+            Some("www.youtube.com" | "m.youtube.com" | "youtube.com" | "consent.youtube.com")
+        ),
+        _ => true,
+    }
+}
+
+#[tauri::command]
+pub async fn start_web_video(
+    window: WebviewWindow,
+    id: u32,
+    link: String,
+    playing: bool,
+    time: f64,
+    muted: bool,
+    frames: Channel<Response>,
+) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("Unavailable outside the Frame canvas.".into());
+    }
+    let app = window.app_handle();
+    if let Some(existing) = app.get_webview_window(&label(id)) {
+        return script(&existing, "show", &Value::Null);
+    }
+    let (url, media) = page(&link)?;
+    let config = json!({"provider":media.kind,"postId":media.video_id,"playing":playing,"time":time.max(0.0),"muted":muted});
+    let initialization = format!(
+        "{}\nstartFrameVideo({config});",
+        include_str!("web-video-page.js")
+    );
+    let source = WebviewWindowBuilder::new(app,label(id),WebviewUrl::External(url))
+        .inner_size(940.0,700.0).visible(false).skip_taskbar(true).decorations(false).focused(false)
+        .data_directory(app.path().app_local_data_dir().map_err(err)?.join("tiktok-webview"))
+        .additional_browser_args("--disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --autoplay-policy=no-user-gesture-required")
+        .on_navigation(move |url| allowed(url, &media.kind))
+        .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
+        .initialization_script(initialization).build().map_err(err)?;
+    if let Err(error) = attach_frame_channel(&source, window.clone(), id, frames) {
+        let _ = source.destroy();
+        return Err(error);
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn attach_frame_channel(
+    source: &WebviewWindow,
+    main: WebviewWindow,
+    id: u32,
+    frames: Channel<Response>,
+) -> Result<(), String> {
+    use webview2_com::ExecuteScriptCompletedHandler;
+    let active = Arc::new(AtomicBool::new(true));
+    active_players()
+        .lock()
+        .map_err(err)?
+        .insert(id, active.clone());
+    source
+        .with_webview(|view| unsafe {
+            if let Ok(core) = view
+                .controller()
+                .CoreWebView2()
+                .and_then(|core| core.cast::<ICoreWebView2_8>())
+            {
+                let _ = core.SetIsMuted(true);
+            }
+            let _ = view.controller().SetIsVisible(true);
+        })
+        .map_err(err)?;
+    let app = main.app_handle().clone();
+    let pending = Arc::new(AtomicBool::new(false));
+    let label = label(id);
+    let (send, receive) = std::sync::mpsc::sync_channel::<VideoSample>(2);
+    std::thread::spawn(move || {
+        while let Some(source) = app.get_webview_window(&label) {
+            std::thread::sleep(Duration::from_millis(if active.load(Ordering::Relaxed) {
+                48
+            } else {
+                200
+            }));
+            for sample in receive.try_iter() {
+                if let Some(status) = sample.status {
+                    let _ = main.emit("frame-web-video-status", Status { id, status });
+                }
+                if let Some(jpeg) = sample.jpeg {
+                    if let Ok(bytes) = STANDARD.decode(jpeg) {
+                        let _ = frames.send(Response::new(bytes));
+                    }
+                }
+            }
+            if !active.load(Ordering::Relaxed) || pending.swap(true, Ordering::Relaxed) {
+                continue;
+            }
+            let (sender, callback_pending) = (send.clone(), pending.clone());
+            let result = source.with_webview(move |view| {
+                let failure_pending = callback_pending.clone();
+                let result = unsafe {
+                    view.controller().CoreWebView2().and_then(|core| {
+                        let handler =
+                            ExecuteScriptCompletedHandler::create(Box::new(move |result, text| {
+                                callback_pending.store(false, Ordering::Relaxed);
+                                if result.is_err() || text.len() > 1_000_000 {
+                                    return Ok(());
+                                }
+                                if let Ok(sample) = serde_json::from_str::<VideoSample>(&text) {
+                                    let _ = sender.try_send(sample);
+                                }
+                                Ok(())
+                            }));
+                        core.ExecuteScript(
+                            windows_core::w!("window.frameVideoSnapshot?.() ?? null"),
+                            &handler,
+                        )
+                    })
+                };
+                if result.is_err() {
+                    failure_pending.store(false, Ordering::Relaxed);
+                }
+            });
+            if result.is_err() {
+                pending.store(false, Ordering::Relaxed);
+            }
+        }
+    });
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn attach_frame_channel(
+    _: &WebviewWindow,
+    _: WebviewWindow,
+    _: u32,
+    _: Channel<Response>,
+) -> Result<(), String> {
+    Err("Web video playback is supported on Windows.".into())
+}
+
+fn script(window: &WebviewWindow, action: &str, value: &Value) -> Result<(), String> {
+    #[cfg(windows)]
+    if matches!(action, "hide" | "mute") {
+        let muted = action == "hide" || value.as_bool().unwrap_or(true);
+        window
+            .with_webview(move |view| unsafe {
+                if let Ok(core) = view
+                    .controller()
+                    .CoreWebView2()
+                    .and_then(|core| core.cast::<ICoreWebView2_8>())
+                {
+                    let _ = core.SetIsMuted(muted);
+                }
+            })
+            .map_err(err)?;
+    }
+    window
+        .eval(format!(
+            "window.frameVideoControl?.({},{});",
+            json!(action),
+            value
+        ))
+        .map_err(err)
+}
+
+pub fn control(app: &AppHandle, payload: &Value) -> Result<(), String> {
+    let Some(id) = payload["id"].as_u64().filter(|id| *id <= u32::MAX as u64) else {
+        return Ok(());
+    };
+    let Some(player) = app.get_webview_window(&label(id as u32)) else {
+        return Ok(());
+    };
+    let action = input(payload, "type");
+    if action == "close" {
+        active_players().lock().map_err(err)?.remove(&(id as u32));
+        player.destroy().map_err(err)
+    } else {
+        if matches!(action, "show" | "hide") {
+            if let Some(active) = active_players().lock().map_err(err)?.get(&(id as u32)) {
+                active.store(action == "show", Ordering::Relaxed);
+            }
+        }
+        script(&player, action, &payload["value"])
+    }
+}
+
+pub fn open_panel(app: &AppHandle, link: &str) -> Result<(), String> {
+    let (url, media) = page(link)?;
+    let url = scene::web_url(&media.path)
+        .filter(scene::public_video_url)
+        .unwrap_or(url);
+    if let Some(panel) = app.get_webview_window("web-video-panel") {
+        panel.navigate(url).map_err(err)?;
+        return panel.set_focus().map_err(err);
+    }
+    WebviewWindowBuilder::new(app, "web-video-panel", WebviewUrl::External(url))
+        .title("Web video · Frame")
+        .inner_size(960.0, 680.0)
+        .on_navigation(scene::public_video_url)
+        .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
+        .build()
+        .map(|_| ())
+        .map_err(err)
+}
+
+pub fn close_all(app: &AppHandle) {
+    for (label, window) in app.webview_windows() {
+        if label.starts_with("web-video-") {
+            let _ = window.destroy();
+        }
+    }
+    if let Ok(mut active) = active_players().lock() {
+        active.clear();
+    }
+}

@@ -1,186 +1,1879 @@
+'use strict';
 
-const sliderElement = document.querySelector('#slider')
-noUiSlider.create(sliderElement, {
-    start: [0, 100],
-    connect: true,
-    behaviour: 'unconstrained-tap',
-    range: {
-        'min': 0,
-        'max': 100
+const api = window.frame;
+const element = id => document.getElementById(id);
+const board = element('board');
+const world = element('world');
+const empty = element('empty');
+const marquee = element('marquee');
+const inkPreview = element('ink-preview');
+const boardName = element('board-name');
+const dialog = element('editor');
+const videoDialog = element('video-preview');
+const videoSurface = element('video-preview-surface');
+const shelf = element('tool-shelf');
+const shelfTools = element('shelf-tools');
+const loopPanel = element('loop-panel');
+const slider = element('loop-slider');
+const isMac = navigator.platform.startsWith('Mac');
+const modName = isMac ? '⌘' : 'Ctrl';
+const view = { x: 0, y: 0, scale: 1 };
+const items = [];
+let selected = new Set();
+let boardPath = null;
+let revision = 0;
+let revisionCounter = 0;
+let savedRevision = 0;
+const undoStack = [];
+const redoStack = [];
+let tool = 'select';
+let inkTool = 'pen';
+let shape = 'rectangle';
+let openShelfMenu;
+let shelfDrag;
+let shelfPosition;
+let ink = '#d8fa75';
+let gesture;
+let windowGesture;
+let suppressContextMenu = false;
+let space = false;
+let busy = false;
+let editingNote;
+let previewItem;
+let resumeInlinePreview = false;
+let nextID = 0;
+let nextVideoID = 0;
+let loopItem;
+let toastTimer;
+let clipboardOffset = 0;
+let dragDepth = 0;
+const playerOrigin = api.getPlayerOrigin();
+const setIcon = frameIcons.mount;
+
+document.querySelectorAll('[data-icon]').forEach(icon => setIcon(icon, icon.dataset.icon));
+element('paste-key').textContent = modName + ' V';
+
+const shortcutRows = [
+  ['Select / Hand', 'V or Esc / H'],
+  ['Pen / Marker / Shape / Text', 'P / M / S / T'],
+  ['Select all', modName + ' A'],
+  ['Add to selection', 'Shift + click / drag'],
+  ['Copy / Paste references', modName + ' C / V'],
+  ['Duplicate selection', modName + ' D'],
+  ['Undo / Redo', modName + ' Z / ' + modName + ' Shift Z'],
+  ['Delete selection', 'Delete'],
+  ['New / Open / Save board', modName + ' N / O / S'],
+  ['Move window', 'Right drag'],
+  ['Pan canvas', 'Middle drag / Space + drag'],
+  ['Zoom / Fit board', 'Scroll / F'],
+  ['Set video range at playhead', 'I / O'],
+];
+for (const [name, key] of shortcutRows) {
+  const term = document.createElement('dt');
+  const description = document.createElement('dd');
+  const keyboard = document.createElement('kbd');
+  term.textContent = name;
+  keyboard.textContent = key;
+  description.append(keyboard);
+  element('shortcuts').append(term, description);
+}
+
+function toast(message) {
+  const node = element('toast');
+  node.textContent = message;
+  node.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { node.hidden = true; }, 3900);
+}
+
+function refreshStatus() {
+  const name = boardPath ? boardPath.split(/[\\/]/).pop().replace(/\.(frame|purgif)$/i, '') : 'Untitled board';
+  boardName.textContent = name;
+  document.title = name + ' · Frame';
+  element('dirty').hidden = revision === savedRevision;
+  const drawingHint = { pen: 'Draw on the canvas', marker: 'Highlight on the canvas', shape: 'Drag to draw a ' + shape, note: 'Click the canvas to add a note' }[tool];
+  element('board-status').textContent = drawingHint || (selected.size ? selected.size + ' selected' :
+    items.length + (items.length === 1 ? ' reference' : ' references'));
+  element('selection-actions').hidden = !selected.size;
+  element('open-loop').hidden = selected.size !== 1 || !isVideo(selected.values().next().value);
+  empty.hidden = items.length > 0 || Boolean(drawingHint);
+  element('toolbar-media').classList.toggle('ui-btn--primary', empty.hidden);
+  element('toolbar-media').classList.toggle('ui-btn--outline', !empty.hidden);
+}
+
+function refreshDirty() {
+  refreshStatus();
+  api.markDirty(revision !== savedRevision);
+}
+
+function historyState() {
+  return {
+    revision,
+    selected: [...selected].map(item => item.id),
+    items: items.map(item => ({
+      ...referenceSnapshot(item), id: item.id, name: item.name, src: item.src, videoId: item.videoId, size: item.size,
+      loopPairs: structuredClone(item.loopPairs), autoSize: item.autoSize, centerOnLoad: item.centerOnLoad,
+      maxWidth: item.maxWidth, maxHeight: item.maxHeight,
+    })),
+  };
+}
+
+function changed(before) {
+  undoStack.push(before);
+  if (undoStack.length > 100) undoStack.shift();
+  redoStack.length = 0;
+  revision = ++revisionCounter;
+  refreshDirty();
+}
+
+function restoreHistory(from, to) {
+  const snapshot = from.pop();
+  if (!snapshot) return;
+  to.push(historyState());
+  const current = new Map(items.map(item => [item.id, item]));
+  const keep = new Set(snapshot.items.map(item => item.id));
+  for (const item of items) if (!keep.has(item.id)) removeReference(item);
+  items.length = 0;
+  for (const data of snapshot.items) {
+    const item = current.get(data.id);
+    if (!item) {
+      addItem(data, undefined, data.id);
+      continue;
     }
+    Object.assign(item, data);
+    if (item.type === 'text') item.media.textContent = item.path;
+    if (item.type === 'drawing') paintDrawing(item);
+    if (isVideo(item)) {
+      applyVideoSize(item, item.videoWidth, item.videoHeight);
+      applyRange(item);
+    }
+    items.push(item);
+    renderItem(item);
+  }
+  items.forEach((item, index) => { item.node.style.zIndex = index; });
+  setSelection(items.filter(item => snapshot.selected.includes(item.id)));
+  if (loopItem) {
+    slider.noUiSlider.set(rangeOf(loopItem));
+    refreshLoop();
+  }
+  revision = snapshot.revision;
+  refreshDirty();
+}
+
+function setSelection(next) {
+  const former = selected.size === 1 ? selected.values().next().value : null;
+  selected = new Set(next);
+  const single = selected.size === 1 ? selected.values().next().value : null;
+  for (const item of items) {
+    item.node.classList.toggle('selected', selected.has(item));
+    item.node.classList.toggle('single', selected.size === 1 && selected.has(item));
+  }
+  if (loopItem && (selected.size !== 1 || !selected.has(loopItem))) closeLoop();
+  if (former !== single) {
+    syncVideoPlayback(former);
+    syncVideoPlayback(single);
+  }
+  refreshStatus();
+}
+
+function setTool(next) {
+  if (next === 'pen' || next === 'marker') inkTool = next;
+  tool = next;
+  board.dataset.tool = tool;
+  const inkButton = element('ink-tool');
+  const label = inkTool === 'pen' ? 'Pen' : 'Marker';
+  inkButton.querySelector('span').textContent = label;
+  inkButton.dataset.tip = inkButton.title = inkTool === 'pen' ? 'Pen (P)' : 'Marker (M)';
+  setIcon(inkButton.querySelector('i'), inkTool);
+  for (const option of element('ink-menu').querySelectorAll('[data-action="pen"], [data-action="marker"]')) {
+    option.setAttribute('aria-checked', String(option.dataset.action === inkTool));
+  }
+  for (const option of element('shape-menu').querySelectorAll('[data-shape]')) {
+    option.setAttribute('aria-checked', String(option.dataset.shape === shape));
+  }
+  for (const [button, active] of [[inkButton, tool === inkTool], [element('shape-tool'), tool === 'shape'],
+    [shelfTools.querySelector('[data-action="note"]'), tool === 'note']]) {
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-pressed', String(active));
+  }
+  if (['pen', 'marker', 'shape', 'note'].includes(tool)) setSelection([]);
+  else refreshStatus();
+}
+
+function closeShelfMenu(restore = false) {
+  if (!openShelfMenu) return;
+  const { button, menu } = openShelfMenu;
+  openShelfMenu = null;
+  button.setAttribute('aria-expanded', 'false');
+  menu.hidden = true;
+  if (restore) button.focus();
+}
+
+function toggleShelfMenu(button) {
+  const wasOpen = openShelfMenu?.button === button;
+  closeShelfMenu();
+  if (wasOpen) return;
+  const menu = element(button.getAttribute('aria-controls'));
+  openShelfMenu = { button, menu };
+  button.setAttribute('aria-expanded', 'true');
+  menu.hidden = false;
+  shelf.toggleAttribute('data-menu-below', shelf.offsetTop < menu.offsetHeight + 16);
+  (menu.querySelector('[aria-checked="true"]') || menu.querySelector('button'))?.focus();
+}
+
+function placeShelf(position) {
+  if (!position) {
+    shelfPosition = null;
+    shelf.removeAttribute('data-moved');
+    shelf.style.removeProperty('--shelf-x');
+    shelf.style.removeProperty('--shelf-y');
+    return;
+  }
+  const x = clamp(position.x, 8, Math.max(8, board.clientWidth - shelf.offsetWidth - 8));
+  const y = clamp(position.y, 8, Math.max(8, board.clientHeight - shelf.offsetHeight - 8));
+  shelfPosition = { x, y };
+  shelf.setAttribute('data-moved', '');
+  shelf.style.setProperty('--shelf-x', x + 'px');
+  shelf.style.setProperty('--shelf-y', y + 'px');
+}
+
+function currentShelfPosition() {
+  const bounds = shelf.getBoundingClientRect();
+  return screenPoint({ clientX: bounds.left, clientY: bounds.top });
+}
+
+shelf.addEventListener('pointerdown', event => {
+  if (!event.isPrimary || event.button !== 0 || shelfDrag || gesture || event.target.closest('button, .tool-menu')) return;
+  event.preventDefault();
+  closeShelfMenu();
+  shelf.focus({ preventScroll: true });
+  shelfDrag = {
+    pointer: event.pointerId,
+    from: screenPoint(event),
+    start: currentShelfPosition(),
+    previous: shelfPosition,
+  };
+  shelf.setAttribute('data-dragging', '');
+  shelf.setPointerCapture(event.pointerId);
 });
-slider.noUiSlider.on('start', function () {
 
+shelf.addEventListener('pointermove', event => {
+  if (shelfDrag?.pointer !== event.pointerId) return;
+  const point = screenPoint(event);
+  const { from, start } = shelfDrag;
+  if (!shelfPosition && Math.hypot(point.x - from.x, point.y - from.y) < 3) return;
+  placeShelf({ x: start.x + point.x - from.x, y: start.y + point.y - from.y });
 });
 
-let scalingWithTouch = false
-let lastDelta = 0
-
-let initTouches = []
-//ontouchstart
-document.addEventListener('touchstart', function (e) {
-    if (e.touches.length > 1) {
-        scalingWithTouch = true
-        initTouches = e.touches
-    }
-}, true);
-
-document.addEventListener('touchend', function (e) {
-    if (e.touches.length < 2) {
-        scalingWithTouch = false
-    }
-}, true);
-
-document.addEventListener('touchmove', function (e) {
-    if (scalingWithTouch) {
-        //zoom
-        // delta between e.touches[1], e.touches[0] and initTouches[1], initTouches[0]
-        let delta = Math.sqrt(Math.pow(e.touches[0].clientX - e.touches[1].clientX, 2) + Math.pow(e.touches[0].clientY - e.touches[1].clientY, 2)) - Math.sqrt(Math.pow(initTouches[0].clientX - initTouches[1].clientX, 2) + Math.pow(initTouches[0].clientY - initTouches[1].clientY, 2))
-        let deltaDiff = delta - lastDelta
-        deltaDiff = deltaDiff / 100
-        currentScale = parseFloat(document.body.dataset.currentScale) || 1
-        const nextScale = Math.max(currentScale + deltaDiff * (currentScale / 2), 0.01)
-        console.log("touchmove", deltaDiff, currentScale, nextScale)
-        e.clientX = (initTouches[0].clientX + initTouches[0].clientX) / 2
-        e.clientY = (initTouches[0].clientY + initTouches[0].clientY) / 2
-        //zoom(nextScale, e) // this is not working
-        lastDelta = delta
-    }
-}, true);
-
-const factor = 0.1
-document.documentElement.addEventListener("wheel", (e) => {
-    let delta = e.wheelDelta / 120
-    if (e.ctrlKey) { // is pinch zoom on touchpad(idk why it's ctrlKey but it is)
-        delta = e.deltaY * factor
-    }
-    if (document.querySelector('.editVideo')) return;
-    currentScale = parseFloat(document.body.dataset.currentScale) || 1
-
-    const nextScale = Math.max(currentScale + delta * (currentScale / 2), 0.01)
-    console.log("wheel", delta, currentScale, nextScale)
-    zoom(nextScale, e)
-
-})
-
-const zoom = (nextScale, event) => {
-    currentScale = parseFloat(document.body.dataset.currentScale) || 1
-
-    const ratio = 1 - nextScale / currentScale
-
-    const {
-        clientX,
-        clientY
-    } = event
-
-    let translateX = (parseFloat(document.body.dataset.translateX) || 0);
-    let translateY = (parseFloat(document.body.dataset.translateY) || 0);
-
-    translateX += (clientX - translateX) * ratio
-    translateY += (clientY - translateY) * ratio
-    console.log('zoom')
-
-    //console.log(translateX, translateY, nextScale, ratio, currentScale)
-    currentScale = nextScale
-    myAPI.updateScaleAndTranslate(currentScale, { translateX, translateY })
+for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+  shelf.addEventListener(type, event => {
+    if (shelfDrag?.pointer !== event.pointerId) return;
+    if (type === 'lostpointercapture' && (event.target !== shelf || shelf.hasPointerCapture(event.pointerId))) return;
+    if (type !== 'pointerup') placeShelf(shelfDrag.previous);
+    shelfDrag = null;
+    shelf.removeAttribute('data-dragging');
+  });
 }
 
-/**
- * Youtube Embed Section
- */
+shelf.addEventListener('keydown', event => {
+  if (event.target !== shelf) return;
+  const offsets = { ArrowLeft: [-12, 0], ArrowRight: [12, 0], ArrowUp: [0, -12], ArrowDown: [0, 12] };
+  const delta = offsets[event.key];
+  if (!delta && event.key !== 'Home') return;
+  event.preventDefault();
+  const { x, y } = currentShelfPosition();
+  if (delta) placeShelf({ x: x + delta[0], y: y + delta[1] });
+  else placeShelf(null);
+});
+new ResizeObserver(() => { if (shelfPosition) placeShelf(shelfPosition); }).observe(board);
 
-var player;
-function onYouTubeIframeAPIReady() { } // idk why it breaks without this
+const shelfButtons = () => [...shelfTools.querySelectorAll('button:not(.tool-menu button):enabled')];
+function updateShelfTabStop(current) {
+  for (const button of shelfTools.querySelectorAll('button:not(.tool-menu button)')) {
+    button.tabIndex = button === current ? 0 : -1;
+  }
+}
+updateShelfTabStop(shelfButtons()[0]);
+shelfTools.addEventListener('focusin', event => {
+  if (shelfButtons().includes(event.target)) updateShelfTabStop(event.target);
+});
+shelfTools.addEventListener('keydown', event => {
+  if (openShelfMenu && event.key === 'Escape') {
+    event.preventDefault();
+    event.stopPropagation();
+    closeShelfMenu(true);
+    return;
+  }
+  const menu = event.target.closest('.tool-menu');
+  const buttons = menu ? [...menu.querySelectorAll('button')] : shelfButtons();
+  const current = buttons.indexOf(event.target);
+  if (current < 0) return;
+  const offset = menu ? { ArrowUp: -1, ArrowDown: 1 } : { ArrowLeft: -1, ArrowRight: 1 };
+  const next = offset[event.key];
+  if (!next && event.key !== 'Home' && event.key !== 'End') return;
+  event.preventDefault();
+  buttons[event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 :
+    (current + next + buttons.length) % buttons.length].focus();
+});
+document.addEventListener('pointerdown', event => {
+  if (openShelfMenu && !event.target.closest('.tool-split')) closeShelfMenu();
+});
 
-function onPlayerReady(event) {
-    event.target.setVolume(0);
-    event.target.mute();
-
-    // lifts youtube video to last element at the root of body 
-    event.target.getIframe().contentDocument.body.appendChild(player.getIframe().contentDocument.querySelector('video'))
-
-    event.target.playVideo();
+const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
+function renderView() {
+  world.style.transform = 'translate(' + view.x + 'px,' + view.y + 'px) scale(' + view.scale + ')';
+  board.style.setProperty('--scale', view.scale);
+  const gridSize = 22 * (view.scale < 0.75 ? 1 : Math.min(view.scale, 2));
+  board.style.setProperty('--grid', gridSize + 'px');
+  board.style.setProperty('--grid-x', (view.x % gridSize) + 'px');
+  board.style.setProperty('--grid-y', (view.y % gridSize) + 'px');
+  element('zoom').textContent = Math.round(view.scale * 100) + '%';
 }
 
+function screenPoint(event) {
+  const bounds = board.getBoundingClientRect();
+  return { x: event.clientX - bounds.left, y: event.clientY - bounds.top };
+}
 
-var done = false;
-function onPlayerStateChange(event) {
-    if (event.data == YT.PlayerState.PLAYING && !done) {
-        //setTimeout(stopVideo, 6000);
-        let videoElement = event.target.getIframe().contentDocument.querySelector('video')
-        videoElement.loop = true
-        /*
-        videoElement.addEventListener('timeupdate', function(){
-            //if im the editvideo
-            if(document.querySelector(`.editVideo[data-idcode="${this.dataset.idcode}"]`)){
-                onPlayerProgress.apply(this, arguments)
-            }
-        })*/
+function startWindowGesture(event) {
+  if (!api.getWindowBounds || event.button !== 2 || event.target.closest('button, #loop-panel, [contenteditable]')) return;
+  suppressContextMenu = false;
+  windowGesture = {
+    pointer: event.pointerId,
+    x: event.screenX,
+    y: event.screenY,
+    moved: false,
+    bounds: api.getWindowBounds(),
+    frame: 0,
+  };
+  board.setPointerCapture(event.pointerId);
+}
 
-        let videoWidth = videoElement.videoWidth
-        let videoHeight = videoElement.videoHeight
-        //console.log('inside onPlayerStateChange', videoWidth, videoHeight)
-        let idcode = event.target.getIframe().parentElement.dataset.idcode
+board.addEventListener('pointerdown', startWindowGesture);
+board.addEventListener('pointermove', event => {
+  if (!windowGesture || windowGesture.pointer !== event.pointerId) return;
+  const movement = windowGesture;
+  movement.dx = event.screenX - movement.x;
+  movement.dy = event.screenY - movement.y;
+  movement.moved ||= Math.hypot(movement.dx, movement.dy) > 4;
+  if (!movement.moved || movement.frame) return;
+  board.classList.add('moving-window');
+  movement.frame = requestAnimationFrame(async () => {
+    movement.frame = 0;
+    if (windowGesture !== movement) return;
+    try {
+      const bounds = await movement.bounds;
+      if (windowGesture === movement) await api.moveWindow(bounds.x + movement.dx * bounds.scale, bounds.y + movement.dy * bounds.scale);
+    } catch {}
+  });
+});
 
-        videoElement.dataset.idcode = idcode
-        //console.log('after onPlayerStateChange', videoElement.dataset.idcode, videoWidth, videoHeight)
-        myAPI.updateYoutubeOriginalSize(idcode, videoWidth, videoHeight)
-        //event.target.getIframe().parentElement.style.width = videoWidth + 'px'
-        //event.target.getIframe().parentElement.style.height = videoHeight + 'px'
-        done = true;
+function endWindowGesture(event) {
+  if (!windowGesture || windowGesture.pointer !== event.pointerId) return;
+  const movement = windowGesture;
+  windowGesture = null;
+  suppressContextMenu = movement.moved;
+  board.classList.remove('moving-window');
+  if (!movement.moved || event.type !== 'pointerup') return;
+  movement.bounds.then(bounds => api.moveWindow(bounds.x + movement.dx * bounds.scale, bounds.y + movement.dy * bounds.scale)).catch(() => {});
+}
+for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) board.addEventListener(type, endWindowGesture);
+
+function worldPoint(point) {
+  return { x: (point.x - view.x) / view.scale, y: (point.y - view.y) / view.scale };
+}
+
+function boardCenter() {
+  return { x: board.clientWidth / 2, y: board.clientHeight / 2 };
+}
+
+function zoom(nextScale, screen = boardCenter()) {
+  const worldAnchor = worldPoint(screen);
+  view.scale = clamp(nextScale, 0.01, 8);
+  view.x = screen.x - worldAnchor.x * view.scale;
+  view.y = screen.y - worldAnchor.y * view.scale;
+  renderView();
+}
+
+function boundsOf(group) {
+  return group.reduce((bounds, item) => ({
+    left: Math.min(bounds.left, item.x), top: Math.min(bounds.top, item.y),
+    right: Math.max(bounds.right, item.x + item.width), bottom: Math.max(bounds.bottom, item.y + item.height),
+  }), { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity });
+}
+
+function fit() {
+  if (!items.length) {
+    Object.assign(view, { x: 0, y: 0, scale: 1 });
+  } else {
+    const bounds = boundsOf(items);
+    const center = boardCenter();
+    view.scale = clamp(Math.min(
+      (board.clientWidth - 96) / (bounds.right - bounds.left),
+      (board.clientHeight - 88) / (bounds.bottom - bounds.top), 2,
+    ), 0.01, 8);
+    view.x = center.x - (bounds.left + bounds.right) / 2 * view.scale;
+    view.y = center.y - (bounds.top + bounds.bottom) / 2 * view.scale;
+  }
+  renderView();
+}
+
+function renderItem(item) {
+  item.node.style.transform = 'translate(' + item.x + 'px,' + item.y + 'px)';
+  item.node.style.width = item.width + 'px';
+  item.node.style.height = item.height + 'px';
+  if (item.type === 'text') item.media.style.fontSize = (item.width / 14) + 'px';
+  if (item.type === 'image' && item.media.naturalHeight) {
+    const aspect = item.media.naturalWidth / item.media.naturalHeight;
+    const top = Math.max(0, (item.height - item.width / aspect) / 2);
+    const left = Math.max(0, (item.width - item.height * aspect) / 2);
+    item.media.style.clipPath = top > 0.01 || left > 0.01 ?
+      'inset(' + top + 'px ' + left + 'px round var(--ui-radius-sm))' : '';
+  }
+}
+
+function drawLine(context, points, color, width) {
+  context.strokeStyle = color;
+  context.lineWidth = width;
+  context.lineCap = 'round';
+  context.lineJoin = 'round';
+  context.beginPath();
+  context.moveTo(points[0][0], points[0][1]);
+  for (const [x, y] of points.slice(1)) context.lineTo(x, y);
+  if (points.length === 1) context.lineTo(points[0][0] + 0.01, points[0][1]);
+  context.stroke();
+}
+
+function paintDrawing(item) {
+  const canvas = item.media;
+  canvas.style.opacity = item.opacity ?? 1;
+  canvas.width = Math.max(1, Math.min(3072, Math.ceil(item.width * 2)));
+  canvas.height = Math.max(1, Math.min(3072, Math.ceil(item.height * 2)));
+  const context = canvas.getContext('2d');
+  context.scale(canvas.width / item.width, canvas.height / item.height);
+  drawLine(context, item.points.map(([x, y]) => [x * item.width, y * item.height]),
+    item.stroke, item.lineWidth * item.width);
+}
+
+function showMediaError(item, detail) {
+  const error = item.node.querySelector('.error-panel') || document.createElement('div');
+  error.className = 'ui-alert error-panel';
+  const title = document.createElement('strong');
+  title.textContent = usesVideoCanvas(item) ? 'Canvas preview unavailable' : 'Media unavailable';
+  const context = document.createElement('small');
+  context.textContent = detail || item.name;
+  error.replaceChildren(title, context);
+  if (usesVideoCanvas(item)) {
+    item.node.querySelector('.video-loading')?.remove();
+    const open = document.createElement('button');
+    open.className = 'ui-btn ui-btn--sm ui-btn--outline button preview-button';
+    open.textContent = 'Open video page';
+    open.addEventListener('click', () => showVideoPreview(item));
+    error.append(open);
+  } else if (api.openLocalFile && item.src?.startsWith('http://asset.localhost/')) {
+    error.append(fileOpenButton(item));
+  }
+  item.media.hidden = true;
+  if (item.soundButton) item.soundButton.hidden = true;
+  item.node.prepend(error);
+}
+
+function previewBounds() {
+  const { x, y, width, height } = videoSurface.getBoundingClientRect();
+  return { x, y, width, height };
+}
+
+function setPreviewMessage(message) {
+  const status = element('video-preview-message');
+  status.textContent = message;
+  status.hidden = !message;
+}
+
+async function loadVideoPreview() {
+  if (!previewItem) return;
+  setPreviewMessage('Loading video preview…');
+  try {
+    await api.previewTikTok(previewItem.path, previewBounds());
+  } catch (error) {
+    if (videoDialog.open) setPreviewMessage(error.message || String(error));
+  }
+}
+
+function showVideoPreview(item) {
+  if (!usesVideoCanvas(item) || videoDialog.open) return;
+  if (api.openVideoPanel) {
+    api.openVideoPanel(item.path).catch(error => toast(error.message || String(error)));
+    return;
+  }
+  previewItem = item;
+  resumeInlinePreview = item.playing && !item.media.hidden;
+  if (resumeInlinePreview) setPlayback(item, false);
+  videoDialog.showModal();
+  loadVideoPreview();
+}
+
+new ResizeObserver(() => {
+  if (videoDialog.open) api.resizeTikTokPreview(previewBounds()).catch(() => {});
+}).observe(videoSurface);
+
+videoDialog.addEventListener('close', () => {
+  api.closeTikTokPreview().catch(() => {});
+  if (resumeInlinePreview && items.includes(previewItem)) setPlayback(previewItem, true);
+  previewItem = null;
+  resumeInlinePreview = false;
+});
+
+api.onTikTokPreview?.(({ state, message }) => {
+  if (!videoDialog.open) return;
+  if (state === 'close') videoDialog.close();
+  else setPreviewMessage(state === 'ready' ? '' : message);
+});
+
+function initialMediaSize(item, width, height) {
+  if (!item.autoSize || !width || !height) return;
+  const factor = Math.min(item.maxWidth / width, item.maxHeight / height, 1);
+  const nextWidth = Math.max(1, width * factor);
+  const nextHeight = Math.max(1, height * factor);
+  if (item.centerOnLoad) {
+    item.x += (item.width - nextWidth) / 2;
+    item.y += (item.height - nextHeight) / 2;
+  }
+  item.width = nextWidth;
+  item.height = nextHeight;
+  item.autoSize = false;
+  renderItem(item);
+}
+
+function applyVideoSize(item, width, height) {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return;
+  item.videoWidth = width;
+  item.videoHeight = height;
+  if (item.autoSize) {
+    initialMediaSize(item, width, height);
+    return;
+  }
+  if (Math.abs(item.width / item.height / (width / height) - 1) < 0.001) return;
+  const scale = Math.min(item.width / width, item.height / height);
+  const nextWidth = width * scale;
+  const nextHeight = height * scale;
+  item.x += (item.width - nextWidth) / 2;
+  item.y += (item.height - nextHeight) / 2;
+  item.width = nextWidth;
+  item.height = nextHeight;
+  renderItem(item);
+}
+
+function usesVideoCanvas(item) {
+  return item?.type === 'tiktok' || (api.webVideoCanvas && ['youtube', 'webvideo'].includes(item?.type));
+}
+
+function controlVideoCanvas(item, type, value) {
+  (api.controlVideoCanvas ?? api.controlTikTokCanvas)(item.canvasPlayerId, type, value).catch(() => {});
+}
+
+const webVideoItems = new Map();
+const videoObserver = new IntersectionObserver(entries => {
+  for (const entry of entries) {
+    const item = entry.target.reference;
+    if (!item.node.isConnected) continue;
+    item.videoVisible = entry.isIntersecting && entry.intersectionRatio > 0;
+    syncVideoPlayback(item);
+  }
+}, { root: board });
+
+function setWebVideoVisibility(item, visible, active, playing) {
+  const wasVisible = item.videoCanvasVisible;
+  if (wasVisible === visible && active === item.videoCanvasActive) return;
+  item.videoCanvasVisible = visible;
+  item.videoCanvasActive = active;
+  const id = item.canvasPlayerId;
+  clearTimeout(item.videoLoadTimeout);
+  if (visible && !item.videoHasFrame) {
+    item.node.querySelector('.video-loading').textContent = 'Loading video…';
+    item.videoLoadTimeout = setTimeout(() => {
+      if (active) {
+        failVideoCanvas(item, 'The site did not respond in time.');
+      } else {
+        item.videoPreviewDeferred = true;
+        item.node.querySelector('.video-loading').textContent = 'Hover to preview';
+        syncVideoPlayback(item);
+      }
+    }, active ? 35000 : 9000);
+  }
+  if (wasVisible === visible) return;
+  if (visible) {
+    (api.startVideoCanvas ?? api.startTikTokCanvas)(id, item.path, playing, item.time, item.muted)
+      .then(() => {
+        if (webVideoItems.get(id) !== item || !item.videoCanvasVisible) return;
+        applyRange(item);
+        applySound(item);
+        controlVideoCanvas(item, 'play', item.playing);
+      }).catch(error => {
+        if (webVideoItems.get(id) === item) failVideoCanvas(item, error.message || String(error));
+      });
+  } else {
+    (api.hideVideoCanvas ?? api.hideTikTokCanvas)(id).catch(() => {});
+  }
+}
+
+document.addEventListener('visibilitychange', () => {
+  items.forEach(syncVideoPlayback);
+});
+
+function removeReference(item) {
+  item.disposeMedia?.();
+  if (isVideo(item)) videoObserver.unobserve(item.node);
+  if (usesVideoCanvas(item)) {
+    clearTimeout(item.videoLoadTimeout);
+    webVideoItems.delete(item.canvasPlayerId);
+    (api.closeVideoCanvas ?? api.closeTikTokCanvas)(item.canvasPlayerId).catch(() => {});
+  }
+  item.node.remove();
+}
+
+function failVideoCanvas(item, message) {
+  clearTimeout(item.videoLoadTimeout);
+  item.videoFailed = true;
+  item.playing = false;
+  (api.closeVideoCanvas ?? api.closeTikTokCanvas)(item.canvasPlayerId).catch(() => {});
+  showMediaError(item, message);
+  if (loopItem === item) closeLoop();
+}
+
+(api.onVideoCanvasStatus ?? api.onTikTokCanvasStatus)((id, status) => {
+  const item = webVideoItems.get(id);
+  if (!item || item.videoFailed) return;
+  if (gesture?.kind !== 'resize' || gesture.item !== item) applyVideoSize(item, status.width, status.height);
+  if (status.state === 'error') {
+    failVideoCanvas(item, status.message);
+    return;
+  }
+  if (!item.videoReady) {
+    item.videoReady = true;
+    applyRange(item);
+    applySound(item);
+    controlVideoCanvas(item, 'play', item.playing);
+  }
+  const durationChanged = item.duration !== status.duration;
+  item.duration = status.duration;
+  item.time = status.time;
+  const stopped = status.ended && item.playing;
+  if (stopped) setPlayback(item, false);
+  if (loopItem === item) {
+    if (durationChanged) refreshLoop();
+    else {
+      refreshPlayhead();
+      if (stopped) refreshPlay();
     }
-}
-function stopVideo() {
-    player.stopVideo();
-}
-const targetNode = document.getElementById('eventTrigger');
-const config = { attributes: true };
-const callback = function (mutationsList, observer) {
-    // Use traditional 'for loops' for IE 11
-    for (const mutation of mutationsList) {
-        if (mutation.type === 'childList') {
-            console.log('A child node has been added or removed.');
-        }
-        else if (mutation.type === 'attributes') {
-            console.log('The ' + mutation.attributeName + ' attribute was modified.');
-            if (mutation.attributeName == 'data-youtubetrigger') {
-                embedYoutubeVideo()
-            } else if (mutation.attributeName == 'data-changesliders') {
-                //console.log(mutation)
-                //
-                let changesliders = JSON.parse(mutation.target.dataset.changesliders)
-                slider.noUiSlider.set(changesliders);
-            }
+  }
+});
 
-        }
+(api.onVideoCanvasFrame ?? api.onTikTokCanvasFrame)(async (id, image) => {
+  const item = webVideoItems.get(id);
+  if (!item || item.videoFailed || item.decodingFrame) return;
+  item.decodingFrame = true;
+  try {
+    const bitmap = await createImageBitmap(new Blob([image], { type: 'image/jpeg' }));
+    try {
+      if (webVideoItems.get(id) !== item || item.videoFailed) return;
+      const canvas = item.media;
+      if (canvas.width !== bitmap.width || canvas.height !== bitmap.height) {
+        canvas.width = bitmap.width;
+        canvas.height = bitmap.height;
+      }
+      canvas.getContext('2d').drawImage(bitmap, 0, 0);
+      const firstFrame = !item.videoHasFrame;
+      item.videoHasFrame = true;
+      clearTimeout(item.videoLoadTimeout);
+      item.node.querySelector('.video-loading')?.remove();
+      if (firstFrame) syncVideoPlayback(item);
+    } finally {
+      bitmap.close();
     }
-};
-const observer = new MutationObserver(callback);
-// Start observing the target node for configured mutations
-observer.observe(targetNode, config);
-function embedYoutubeVideo() {
-    var playerNeedsSetup = document.querySelector('.playerNeedsSetup');
-    if (!playerNeedsSetup) {
-        console.error('embedYoutubeVideo called without player div to setup')
-    };
-    playerNeedsSetup.classList.remove('playerNeedsSetup')
-    var iframediv = playerNeedsSetup.querySelector('.iframeDiv')
-    var code = playerNeedsSetup.dataset.idcode
+  } catch {
+    // The next frame can replace a dropped image.
+  } finally {
+    item.decodingFrame = false;
+  }
+});
 
-    //document.querySelector()
-    player = new YT.Player(iframediv, {
-        videoId: code,
-        playerVars: {
-            //'playsinline': 1
-            'controls': 0,
-            'disablekb': 1,
-            'enablejsapi': 1,
-            'fs': 0,
-            'loop': 1
-        },
-        events: {
-            'onReady': onPlayerReady,
-            'onStateChange': onPlayerStateChange
-        }
+async function attachPlayer(item) {
+  const origin = await playerOrigin;
+  if (!items.includes(item)) return;
+  item.media.src = origin + '/youtube.html?id=' + encodeURIComponent(item.videoId);
+  item.media.addEventListener('load', () => applyRange(item));
+}
+
+function addItem(data, position, id = ++nextID) {
+  const item = {
+    ...data,
+    id,
+    width: data.width || (data.type === 'text' ? 240 : data.type === 'tiktok' ? 216 : 320),
+    height: data.height || ({ text: 126, tiktok: 384, audio: 116, file: 126, model: 220 }[data.type] || 180),
+    loopPairs: structuredClone(data.loopPairs || [[0, 100]]),
+    activeLoopPair: data.activeLoopPair || 0,
+    loopEnabled: data.loopEnabled !== false,
+    playing: false,
+    videoPaused: false,
+    videoHovered: false,
+    videoVisible: false,
+    muted: true,
+    duration: 0,
+    time: 0,
+    autoSize: data.autoSize ?? (!data.width && !data.height),
+    centerOnLoad: data.centerOnLoad ?? Boolean(position),
+    maxWidth: data.maxWidth ?? Math.max(48, Math.min(420, board.clientWidth * 0.62) / view.scale),
+    maxHeight: data.maxHeight ?? Math.max(48, Math.min(320, board.clientHeight * 0.72) / view.scale),
+  };
+  if (position && item.type !== 'drawing') {
+    const factor = Math.min(item.maxWidth / item.width, item.maxHeight / item.height, 1);
+    item.width *= factor;
+    item.height *= factor;
+  }
+  item.x = data.x ?? position.x - item.width / 2;
+  item.y = data.y ?? position.y - item.height / 2;
+  const node = document.createElement('article');
+  node.className = 'reference';
+  node.setAttribute('aria-label', item.name || 'Drawing');
+  node.reference = item;
+  item.node = node;
+  const tags = { image: 'img', video: 'video', text: 'div', drawing: 'canvas', youtube: 'iframe', audio: 'section', file: 'section', model: 'canvas' };
+  const media = document.createElement(usesVideoCanvas(item) ? 'canvas' : tags[item.type]);
+  item.media = media;
+  node.append(media);
+  for (const corner of ['nw', 'ne', 'sw', 'se']) {
+    const handle = document.createElement('span');
+    handle.className = 'resize-handle resize-' + corner;
+    handle.dataset.corner = corner;
+    node.append(handle);
+  }
+  node.style.zIndex = items.length;
+  items.push(item);
+  world.append(node);
+
+  if (item.type === 'text') {
+    media.className = 'note-body';
+    media.textContent = item.path;
+  } else if (item.type === 'drawing') {
+    paintDrawing(item);
+  } else if (item.type === 'audio') {
+    mountAudio(item);
+  } else if (item.type === 'file') {
+    mountFileCard(item);
+  } else if (item.type === 'model') {
+    mountModelCard(item);
+  } else if (usesVideoCanvas(item)) {
+    media.className = 'web-video-canvas';
+    item.canvasPlayerId = ++nextVideoID;
+    item.decodingFrame = false;
+    item.videoCanvasVisible = false;
+    item.videoCanvasActive = false;
+    item.videoPreviewDeferred = false;
+    item.videoReady = false;
+    item.videoFailed = false;
+    item.videoHasFrame = false;
+    const loading = document.createElement('div');
+    loading.className = 'video-loading';
+    loading.setAttribute('role', 'status');
+    loading.textContent = 'Loading video…';
+    node.append(loading);
+    webVideoItems.set(item.canvasPlayerId, item);
+  } else if (item.type === 'youtube') {
+    media.title = item.name;
+    media.sandbox = 'allow-scripts allow-same-origin allow-presentation';
+    media.allow = 'autoplay; encrypted-media';
+    attachPlayer(item).catch(() => showMediaError(item, item.name + ' player could not start.'));
+  } else {
+    media.addEventListener('error', () => showMediaError(item, /^https?:/.test(item.path) ?
+      'This media link could not be loaded.' : item.name));
+    if (item.type === 'image') {
+      media.alt = item.name;
+      media.draggable = false;
+      media.addEventListener('load', () => {
+        if (item.autoSize) initialMediaSize(item, media.naturalWidth, media.naturalHeight);
+        else renderItem(item);
+      });
+    } else {
+      media.preload = 'metadata';
+      media.muted = true;
+      media.loop = item.loopEnabled;
+      media.playsInline = true;
+      trackNativeSound(item, media);
+      media.addEventListener('loadedmetadata', () => {
+        item.duration = media.duration;
+        if (media.audioTracks && !media.audioTracks.length) item.soundButton.hidden = true;
+        applyVideoSize(item, media.videoWidth, media.videoHeight);
+        if (loopItem === item) refreshLoop();
+      });
+      media.addEventListener('resize', () => applyVideoSize(item, media.videoWidth, media.videoHeight));
+      media.addEventListener('timeupdate', () => {
+        enforceVideoRange(item, media.currentTime);
+        item.time = media.currentTime;
+        if (loopItem === item) refreshPlayhead();
+      });
+      media.addEventListener('ended', () => setPlayback(item, false));
+      if (media.requestVideoFrameCallback) {
+        const watch = (_, frame) => {
+          enforceVideoRange(item, frame.mediaTime);
+          if (items.includes(item)) media.requestVideoFrameCallback(watch);
+        };
+        media.requestVideoFrameCallback(watch);
+      }
+    }
+    media.src = item.src;
+  }
+  if (item.type === 'audio' || isVideo(item)) mountSoundButton(item);
+  if (isVideo(item)) {
+    videoObserver.observe(node);
+    node.addEventListener('pointerenter', event => {
+      if (event.pointerType === 'touch') return;
+      item.videoHovered = true;
+      syncVideoPlayback(item);
+    });
+    node.addEventListener('pointerleave', () => {
+      item.videoHovered = false;
+      syncVideoPlayback(item);
+    });
+  }
+  renderItem(item);
+  return item;
+}
+function referenceSnapshot(item) {
+  const { type, path, x, y, width, height, points, stroke, lineWidth, opacity, loopPairs, activeLoopPair, loopEnabled } = item;
+  return { type, path, x, y, width, height, points, stroke, lineWidth, opacity, loopPairs, activeLoopPair, loopEnabled };
+}
+
+function fileOpenButton(item) {
+  const button = document.createElement('button');
+  button.className = 'ui-btn ui-btn--sm ui-btn--outline button outline';
+  button.textContent = 'Open file';
+  button.addEventListener('click', () => api.openLocalFile?.(item.path).catch(error => toast(String(error))));
+  return button;
+}
+
+function fileHeading(item, kind) {
+  const heading = document.createElement('strong');
+  heading.textContent = item.name;
+  const type = document.createElement('small');
+  const extension = item.name.split('.').pop().toUpperCase();
+  const size = item.size >= 1024 * 1024 ? (item.size / (1024 * 1024)).toFixed(1) + ' MB' :
+    item.size > 0 ? Math.max(1, Math.round(item.size / 1024)) + ' KB' : '';
+  type.textContent = [extension !== item.name.toUpperCase() ? extension : kind, size].filter(Boolean).join(' · ');
+  item.media.append(heading, type);
+}
+
+function mountAudio(item) {
+  item.media.className = 'ui-card mixed-card audio-card';
+  fileHeading(item, 'Audio');
+  const audio = document.createElement('audio');
+  audio.setAttribute('aria-label', item.name);
+  audio.className = 'audio-controls';
+  audio.controls = true;
+  audio.muted = true;
+  trackNativeSound(item, audio);
+  audio.preload = 'metadata';
+  audio.addEventListener('error', () => showMediaError(item, 'This audio codec is unavailable.'));
+  audio.src = item.src;
+  item.media.append(audio);
+  item.disposeMedia = () => { audio.pause(); audio.removeAttribute('src'); audio.load(); };
+}
+
+function mountSoundButton(item) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'ui-btn ui-btn--sm ui-btn--icon media-sound';
+  button.setAttribute('aria-label', 'Sound for ' + item.name);
+  const icon = document.createElement('i');
+  button.append(icon);
+  item.soundButton = button;
+  item.soundIcon = icon;
+  button.addEventListener('click', () => {
+    item.muted = !item.muted;
+    applySound(item);
+    refreshSoundButton(item);
+  });
+  item.node.append(button);
+  refreshSoundButton(item);
+}
+
+function refreshSoundButton(item) {
+  if (!item.soundButton) return;
+  item.soundButton.setAttribute('aria-pressed', String(!item.muted));
+  item.soundButton.dataset.tip = item.muted ? 'Unmute' : 'Mute';
+  setIcon(item.soundIcon, item.muted ? 'sound-off' : 'sound-on');
+}
+
+function trackNativeSound(item, media) {
+  item.soundMedia = media;
+  media.addEventListener('volumechange', () => {
+    const muted = media.muted || media.volume === 0;
+    if (item.muted === muted) return;
+    item.muted = muted;
+    refreshSoundButton(item);
+  });
+}
+
+function applySound(item) {
+  if (item.soundMedia) {
+    if (!item.muted && item.soundMedia.volume === 0) item.soundMedia.volume = 1;
+    item.soundMedia.muted = item.muted;
+  } else if (usesVideoCanvas(item)) {
+    controlVideoCanvas(item, 'mute', item.muted);
+  } else if (item.type === 'youtube') {
+    sendPlayer(item, 'mute', item.muted);
+  }
+}
+
+function mountFileCard(item) {
+  item.media.className = 'ui-card mixed-card file-card';
+  fileHeading(item, 'File');
+  item.media.append(fileOpenButton(item));
+  if (!/\.(txt|md|csv|tsv|json|js|ts|rs|py|css|html|toml|yaml|yml|xml)$/i.test(item.name)) return;
+  fetch(item.src, { headers: { Range: 'bytes=0-8191' } }).then(async response => {
+    if (!response.ok || !item.node.isConnected) return;
+    const stream = response.body?.getReader();
+    if (!stream) return;
+    try {
+      const { value } = await stream.read();
+      if (!value) return;
+      const excerpt = document.createElement('pre');
+      excerpt.textContent = new TextDecoder().decode(value.slice(0, 512)).trim();
+      if (excerpt.textContent) item.media.append(excerpt);
+    } finally {
+      await stream.cancel();
+    }
+  }).catch(() => {});
+}
+
+function mountModelCard(item) {
+  item.media.className = 'model-canvas';
+  const orbit = document.createElement('button');
+  orbit.className = 'ui-btn ui-btn--sm ui-btn--default button model-orbit';
+  orbit.textContent = 'Orbit';
+  orbit.setAttribute('aria-pressed', 'false');
+  orbit.hidden = true;
+  item.node.append(orbit);
+  import('./multimedia.js').then(module => module.mountModel(item.media, item.src, item.path, api.localAsset, orbit))
+    .then(dispose => {
+      if (!item.node.isConnected) { dispose(); return; }
+      item.disposeMedia = dispose;
+      orbit.hidden = false;
+    }).catch(() => {
+      if (item.node.isConnected) showMediaError(item, 'This model or a linked asset could not be loaded.');
     });
 }
+
+function sceneSnapshot() {
+  return {
+    format: 'frame', version: 1, currentScale: view.scale,
+    translate: { translateX: view.x, translateY: view.y },
+    elements: items.map(referenceSnapshot),
+  };
+}
+
+function addGroup(media, point = boardCenter()) {
+  if (!media.length) return;
+  const before = historyState();
+  const position = worldPoint(point);
+  const added = media.map((item, index) => addItem(item, {
+    x: position.x + index * 28 / view.scale,
+    y: position.y + index * 26 / view.scale,
+  }));
+  setTool('select');
+  setSelection(added);
+  changed(before);
+}
+
+function cloneGroup(group, distance) {
+  if (!group.length) return;
+  const before = historyState();
+  const shift = distance / view.scale;
+  const added = group.map(item => addItem({ ...item, x: item.x + shift, y: item.y + shift }));
+  setTool('select');
+  setSelection(added);
+  changed(before);
+}
+
+function clearBoard() {
+  setSelection([]);
+  for (const item of items) removeReference(item);
+  items.length = 0;
+  Object.assign(view, { x: 0, y: 0, scale: 1 });
+  boardPath = null;
+  revision = 0;
+  savedRevision = 0;
+  undoStack.length = 0;
+  redoStack.length = 0;
+  setTool('select');
+  renderView();
+  refreshDirty();
+}
+
+async function canReplace(action) {
+  return revision === savedRevision || api.confirmDiscard(action);
+}
+
+async function open(path) {
+  if (!await canReplace('Open another board')) return false;
+  const result = path ? await api.openBoard(path) : await api.selectBoard();
+  if (!result) return false;
+  clearBoard();
+  boardPath = result.filePath;
+  const scene = result.scene;
+  Object.assign(view, { x: scene.translate.translateX, y: scene.translate.translateY, scale: scene.currentScale });
+  for (const item of scene.elements) addItem(item);
+  renderView();
+  refreshDirty();
+  if (scene.skipped) toast(scene.skipped + ' unsupported reference(s) could not be loaded.');
+  return true;
+}
+
+async function save(saveAs = false) {
+  const snapshotRevision = revision;
+  const result = await api.saveBoard(boardPath, sceneSnapshot(), saveAs);
+  if (!result) return;
+  boardPath = result;
+  savedRevision = snapshotRevision;
+  refreshDirty();
+  toast('Board saved');
+}
+
+function deleteSelection() {
+  if (!selected.size) return;
+  const before = historyState();
+  for (const item of selected) {
+    removeReference(item);
+    items.splice(items.indexOf(item), 1);
+  }
+  items.forEach((item, index) => { item.node.style.zIndex = index; });
+  setSelection([]);
+  changed(before);
+}
+
+async function pasteReferences() {
+  const input = await api.paste();
+  if (!input) return;
+  if (input.items) {
+    if (!input.items.length) return;
+    const bounds = boundsOf(input.items);
+    const visible = worldPoint({ x: 0, y: 0 });
+    const far = worldPoint({ x: board.clientWidth, y: board.clientHeight });
+    if (bounds.right < visible.x || bounds.left > far.x || bounds.bottom < visible.y || bounds.top > far.y) {
+      const center = worldPoint(boardCenter());
+      const dx = center.x - (bounds.left + bounds.right) / 2;
+      const dy = center.y - (bounds.top + bounds.bottom) / 2;
+      for (const item of input.items) {
+        item.x += dx;
+        item.y += dy;
+      }
+    }
+    clipboardOffset += 24;
+    cloneGroup(input.items, clipboardOffset);
+  } else {
+    clipboardOffset = 0;
+    addGroup([input]);
+  }
+}
+
+function toggleSelected(item, base = selected) {
+  const next = new Set(base);
+  if (next.has(item)) next.delete(item);
+  else next.add(item);
+  return next;
+}
+
+function updateMarquee(start, position, base) {
+  const left = Math.min(start.x, position.x);
+  const top = Math.min(start.y, position.y);
+  const right = Math.max(start.x, position.x);
+  const bottom = Math.max(start.y, position.y);
+  Object.assign(marquee.style, { left: left + 'px', top: top + 'px', width: (right - left) + 'px', height: (bottom - top) + 'px' });
+  marquee.hidden = false;
+  const min = worldPoint({ x: left, y: top });
+  const max = worldPoint({ x: right, y: bottom });
+  const hits = items.filter(item =>
+    item.x <= max.x && item.x + item.width >= min.x && item.y <= max.y && item.y + item.height >= min.y);
+  setSelection([...base, ...hits]);
+}
+
+function startDrawing(point) {
+  const ratio = window.devicePixelRatio;
+  const marker = tool === 'marker';
+  const width = marker ? 16 : 3;
+  const opacity = marker ? 0.38 : 1;
+  inkPreview.width = Math.max(1, Math.round(board.clientWidth * ratio));
+  inkPreview.height = Math.max(1, Math.round(board.clientHeight * ratio));
+  inkPreview.style.opacity = opacity;
+  inkPreview.hidden = false;
+  const context = inkPreview.getContext('2d');
+  context.scale(ratio, ratio);
+  const points = [[point.x, point.y]];
+  if (tool !== 'shape') drawLine(context, points, ink, width);
+  return { context, points, width, opacity, stroke: ink, shape };
+}
+
+function shapePoints(kind, start, end) {
+  if (kind === 'ellipse') {
+    const rx = (end.x - start.x) / 2;
+    const ry = (end.y - start.y) / 2;
+    return Array.from({ length: 97 }, (_, step) => {
+      const angle = step * Math.PI / 48;
+      return [start.x + rx + rx * Math.cos(angle), start.y + ry + ry * Math.sin(angle)];
+    });
+  }
+  if (kind === 'arrow') {
+    const dx = end.x - start.x;
+    const dy = end.y - start.y;
+    const length = Math.min(19, Math.hypot(dx, dy) * 0.4);
+    const angle = Math.atan2(dy, dx);
+    const wing = offset => [end.x - length * Math.cos(angle + offset), end.y - length * Math.sin(angle + offset)];
+    return [[start.x, start.y], [end.x, end.y], wing(-0.55), [end.x, end.y], wing(0.55)];
+  }
+  return [[start.x, start.y], [end.x, start.y], [end.x, end.y], [start.x, end.y], [start.x, start.y]];
+}
+
+function finishDrawing(points, { stroke, width, opacity }) {
+  const before = historyState();
+  const bounds = boundsOf(points.map(([x, y]) => ({ x, y, width: 0, height: 0 })));
+  const padding = Math.ceil(width / 2) + 2;
+  const start = worldPoint({ x: bounds.left - padding, y: bounds.top - padding });
+  const screenWidth = bounds.right - bounds.left + padding * 2;
+  const screenHeight = bounds.bottom - bounds.top + padding * 2;
+  addItem({
+    type: 'drawing', name: 'Drawing', x: start.x, y: start.y,
+    width: screenWidth / view.scale, height: screenHeight / view.scale,
+    stroke, opacity, lineWidth: width / screenWidth,
+    points: points.map(([x, y]) => [(x - bounds.left + padding) / screenWidth, (y - bounds.top + padding) / screenHeight]),
+  });
+  changed(before);
+}
+
+board.addEventListener('pointerdown', event => {
+  if (event.target.closest('button, #loop-panel, .tool-shelf, .board-actions, [contenteditable], .audio-controls, .model-canvas.orbiting') || ![0, 1].includes(event.button) || gesture) return;
+  if (editingNote) finishNote();
+  board.focus({ preventScroll: true });
+  const point = screenPoint(event);
+  const item = event.target.closest('.reference')?.reference;
+  const additive = event.shiftKey || event.ctrlKey || event.metaKey;
+  const corner = event.target.dataset.corner;
+  const base = new Set(selected);
+  let kind;
+  if (event.button === 0 && space && (event.ctrlKey || event.metaKey)) {
+    kind = 'zoom-drag';
+    board.classList.add('zooming');
+  } else if (event.button === 1 || space || tool === 'hand') {
+    kind = 'pan';
+    board.classList.add('panning');
+  } else if (tool === 'note') {
+    setTool('select');
+    editNote(item?.type === 'text' ? item : null, worldPoint(point));
+    event.preventDefault();
+    return;
+  } else if (tool === 'pen' || tool === 'marker') {
+    kind = 'ink';
+  } else if (tool === 'shape') {
+    kind = 'shape';
+  } else if (item && corner && selected.size === 1) {
+    kind = 'resize';
+  } else if (item) {
+    kind = 'move';
+    if (!selected.has(item)) setSelection(additive ? [...selected, item] : [item]);
+  } else {
+    kind = 'marquee';
+    if (!additive) setSelection([]);
+  }
+  const positions = [...selected].map(item => ({ item, x: item.x, y: item.y, width: item.width, height: item.height }));
+  gesture = {
+    kind, corner, pointer: event.pointerId, start: point, item, additive, base, positions,
+    viewX: view.x, viewY: view.y, viewScale: view.scale, moved: false,
+    before: ['move', 'resize'].includes(kind) ? historyState() : null,
+  };
+  if (kind === 'ink' || kind === 'shape') Object.assign(gesture, startDrawing(point));
+  board.setPointerCapture(event.pointerId);
+  event.preventDefault();
+});
+
+board.addEventListener('pointermove', event => {
+  if (!gesture || gesture.pointer !== event.pointerId) return;
+  const point = screenPoint(event);
+  const dx = point.x - gesture.start.x;
+  const dy = point.y - gesture.start.y;
+  gesture.moved ||= Math.hypot(dx, dy) >= 3;
+  if (gesture.kind === 'ink') {
+    const lastPoint = gesture.points.at(-1);
+    if (Math.hypot(point.x - lastPoint[0], point.y - lastPoint[1]) >= 1) {
+      const nextPoint = [point.x, point.y];
+      gesture.points.push(nextPoint);
+      drawLine(gesture.context, [lastPoint, nextPoint], gesture.stroke, gesture.width);
+    }
+  } else if (!gesture.moved) {
+    return;
+  } else if (gesture.kind === 'shape') {
+    gesture.context.clearRect(0, 0, board.clientWidth, board.clientHeight);
+    drawLine(gesture.context, shapePoints(gesture.shape, gesture.start, point), gesture.stroke, gesture.width);
+  } else if (gesture.kind === 'zoom-drag') {
+    Object.assign(view, { x: gesture.viewX, y: gesture.viewY, scale: gesture.viewScale });
+    zoom(gesture.viewScale * Math.exp(dx * .008), gesture.start);
+  } else if (gesture.kind === 'pan') {
+    view.x = gesture.viewX + dx;
+    view.y = gesture.viewY + dy;
+    renderView();
+  } else if (gesture.kind === 'marquee') {
+    updateMarquee(gesture.start, point, gesture.additive ? gesture.base : []);
+  } else if (gesture.kind === 'move') {
+    for (const position of gesture.positions) {
+      position.item.autoSize = false;
+      position.item.x = position.x + dx / view.scale;
+      position.item.y = position.y + dy / view.scale;
+      renderItem(position.item);
+    }
+  } else {
+    const { item, x, y, width, height } = gesture.positions[0];
+    const left = gesture.corner.endsWith('w');
+    const top = gesture.corner.startsWith('n');
+    const directedX = dx * (left ? -1 : 1);
+    const directedY = dy * (top ? -1 : 1);
+    const factor = clamp(1 + (directedX * width + directedY * height) /
+      (view.scale * (width ** 2 + height ** 2)), Math.min(1, 12 / (width * view.scale)), 100);
+    item.autoSize = false;
+    item.width = width * factor;
+    item.height = height * factor;
+    item.x = left ? x + width - item.width : x;
+    item.y = top ? y + height - item.height : y;
+    renderItem(item);
+  }
+});
+
+function finishGesture(event) {
+  if (!gesture || gesture.pointer !== event.pointerId) return;
+  if (event.type === 'lostpointercapture' && (event.target !== board || board.hasPointerCapture(event.pointerId))) return;
+  const completed = gesture;
+  gesture = null;
+  board.classList.remove('panning', 'zooming');
+  marquee.hidden = true;
+  inkPreview.hidden = true;
+  if (completed.kind === 'ink' || completed.kind === 'shape') {
+    if (event.type !== 'pointerup') return;
+    const end = screenPoint(event);
+    if (completed.kind === 'shape') {
+      if (Math.hypot(end.x - completed.start.x, end.y - completed.start.y) >= 3) {
+        finishDrawing(shapePoints(completed.shape, completed.start, end), completed);
+      }
+    } else {
+      if (Math.hypot(end.x - completed.points.at(-1)[0], end.y - completed.points.at(-1)[1]) >= 1) completed.points.push([end.x, end.y]);
+      finishDrawing(completed.points, completed);
+    }
+  } else if (completed.kind === 'move' && !completed.moved) {
+    setSelection(completed.additive ? toggleSelected(completed.item, completed.base) : [completed.item]);
+  } else if (completed.moved && completed.before) {
+    if (completed.kind === 'resize' && completed.item.type === 'drawing') paintDrawing(completed.item);
+    changed(completed.before);
+  }
+}
+for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) board.addEventListener(type, finishGesture);
+
+board.addEventListener('wheel', event => {
+  if (event.target.closest('#loop-panel, .tool-shelf, .board-actions')) return;
+  event.preventDefault();
+  if (gesture) return;
+  const delta = event.deltaY * (event.deltaMode ? 14 : 1);
+  zoom(view.scale * Math.exp(-delta * (event.ctrlKey ? 0.011 : 0.0018)), screenPoint(event));
+}, { passive: false });
+
+let lastClickItem;
+let lastClickAt = 0;
+board.addEventListener('pointerup', event => {
+  if (event.button !== 0 || tool !== 'select' || event.shiftKey || event.ctrlKey || event.metaKey) return;
+  const item = document.elementFromPoint(event.clientX, event.clientY)?.closest('.reference')?.reference;
+  if (!item || selected.size !== 1 || !selected.has(item)) return;
+  if (lastClickItem === item && performance.now() - lastClickAt < 340) {
+    if (item.videoFailed) showVideoPreview(item);
+    else if (isVideo(item)) openLoop(item);
+    if (item.type === 'text' && !editingNote) editNote(item);
+    lastClickAt = 0;
+  } else {
+    lastClickItem = item;
+    lastClickAt = performance.now();
+  }
+});
+
+board.addEventListener('contextmenu', event => {
+  if (suppressContextMenu || windowGesture?.moved) {
+    suppressContextMenu = false;
+    event.preventDefault();
+    return;
+  }
+  if (event.target.closest('#loop-panel, [contenteditable]')) return;
+  const item = event.target.closest('.reference')?.reference;
+  if (item && !selected.has(item)) setSelection([item]);
+  const single = selected.size === 1 ? [...selected][0] : null;
+  event.preventDefault();
+  api.menu('item', {
+    x: event.clientX, y: event.clientY, selected: selected.size > 0,
+    video: isVideo(single), note: single?.type === 'text',
+  });
+});
+const isVideo = item => ['video', 'youtube', 'tiktok', 'webvideo'].includes(item?.type);
+const rangeOf = item => item.loopPairs[item.activeLoopPair];
+function sendPlayer(item, type, value) {
+  playerOrigin.then(origin => {
+    if (items.includes(item)) item.media.contentWindow?.postMessage({ source: 'frame-board', type, value }, origin);
+  });
+}
+
+playerOrigin.then(origin => {
+  window.addEventListener('message', event => {
+    if (event.origin !== origin) return;
+    const item = items.find(candidate => candidate.type === 'youtube' && candidate.media.contentWindow === event.source);
+    if (!item || event.data?.source !== 'frame-youtube') return;
+    const { type, code, time, duration } = event.data;
+    if (type === 'ready') {
+      applyRange(item);
+      applySound(item);
+      sendPlayer(item, 'play', item.playing);
+    } else if (type === 'error') {
+      const message = {
+        2: 'Check the YouTube URL.', 5: 'YouTube could not play this video.',
+        100: 'The video is private or unavailable.', 101: 'The owner has disabled embedding.',
+        150: 'The owner has disabled embedding.', 153: 'YouTube rejected the embed configuration.',
+        network: 'YouTube could not be reached.',
+      };
+      showMediaError(item, message[code] || item.name + ' playback failed.');
+    } else if (type === 'blocked' || type === 'ended') {
+      setPlayback(item, false);
+    } else if (type === 'time') {
+      const durationChanged = item.duration !== duration;
+      item.duration = duration;
+      item.time = time;
+      if (loopItem === item) {
+        if (durationChanged) refreshLoop();
+        else refreshPlayhead();
+      }
+    }
+  });
+}).catch(() => {});
+
+const startField = element('loop-start');
+const endField = element('loop-end');
+const scrub = element('loop-scrub');
+const minimumRange = 0.001;
+noUiSlider.create(slider, {
+  start: [0, 100], connect: true, step: 0.001, margin: minimumRange,
+  range: { min: 0, max: 100 },
+  format: { to: value => Number(value.toFixed(3)), from: Number },
+  ariaFormat: { to: value => value.toFixed(1) + '%' },
+  handleAttributes: [{ 'aria-label': 'Loop start' }, { 'aria-label': 'Loop end' }],
+});
+slider.noUiSlider.on('slide', (values, handle, numbers) => {
+  if (!hasDuration(loopItem)) return;
+  [startField.value, endField.value] = numbers.map(percent => timeLabel(loopItem.duration * percent / 100));
+});
+slider.noUiSlider.on('change', (values, handle, numbers) => updateRange(numbers, handle === 0));
+
+function hasDuration(item) {
+  return Number.isFinite(item?.duration) && item.duration > 0;
+}
+
+function timeLabel(seconds = 0) {
+  const tenths = Math.round(seconds * 10);
+  const minutes = Math.floor(tenths / 600);
+  const second = String(Math.floor((tenths % 600) / 10)).padStart(2, '0');
+  return minutes + ':' + second + '.' + (tenths % 10);
+}
+
+function parseTime(input) {
+  const parts = input.trim().replace(',', '.').split(':');
+  if (!parts.length || parts.length > 3 || parts.some(part => !/^\d+(?:\.\d+)?$/.test(part))) return NaN;
+  return parts.reduce((result, part) => result * 60 + Number(part), 0);
+}
+
+function refreshPlayhead() {
+  if (!hasDuration(loopItem)) return;
+  if (!scrub.matches(':active')) scrub.value = clamp(loopItem.time / loopItem.duration * 100, 0, 100);
+  element('loop-label').textContent = timeLabel(loopItem.time);
+  scrub.setAttribute('aria-valuetext', timeLabel(loopItem.time));
+}
+
+function refreshPlay() {
+  const button = element('loop-play');
+  button.querySelector('span').textContent = loopItem?.playing ? 'Pause' : 'Play';
+  setIcon(button.querySelector('i'), loopItem?.playing ? 'pause' : 'play');
+}
+
+function refreshLoop() {
+  const item = loopItem;
+  if (!item) return;
+  const available = hasDuration(item);
+  element('loop-source').textContent = item.name;
+  element('loop-duration').textContent = available ? 'Duration ' + timeLabel(item.duration) : 'Waiting for video';
+  element('loop-label').textContent = '—';
+  element('loop-toggle').setAttribute('aria-pressed', String(item.loopEnabled));
+  if (available) slider.noUiSlider.enable();
+  else slider.noUiSlider.disable();
+  for (const control of [scrub, startField, endField, ...loopPanel.querySelectorAll('[data-action^="loop-set-"], [data-action="loop-replay"]')]) {
+    control.disabled = !available;
+  }
+  const [start, end] = rangeOf(item).map(percent => available ? timeLabel(item.duration * percent / 100) : '');
+  if (document.activeElement !== startField) startField.value = start;
+  if (document.activeElement !== endField) endField.value = end;
+  refreshPlayhead();
+  refreshPlay();
+}
+
+function enforceVideoRange(item, currentTime) {
+  const [start, end] = rangeOf(item);
+  const media = item.media;
+  if (!item.loopEnabled || !item.playing || !hasDuration(item) || media.seeking || (start === 0 && end === 100)) return;
+  const left = item.duration * start / 100;
+  const right = item.duration * end / 100;
+  if (currentTime < left - 0.12 || currentTime >= right) media.currentTime = left;
+}
+
+function seekVideo(item, percent) {
+  if (!hasDuration(item)) return;
+  item.time = item.duration * percent / 100;
+  if (usesVideoCanvas(item)) controlVideoCanvas(item, 'seek', percent);
+  else if (item.type === 'youtube') sendPlayer(item, 'seek', percent);
+  else item.media.currentTime = item.time;
+  if (loopItem === item) refreshPlayhead();
+}
+
+function applyRange(item) {
+  const range = { range: rangeOf(item), enabled: item.loopEnabled };
+  if (usesVideoCanvas(item)) {
+    controlVideoCanvas(item, 'loop', range);
+  } else if (item.type === 'youtube') {
+    sendPlayer(item, 'loop', range);
+  } else {
+    item.media.loop = item.loopEnabled;
+  }
+}
+
+function updateRange(range, seekToStart = false) {
+  if (!loopItem) return;
+  const current = rangeOf(loopItem);
+  const changedRange = Math.abs(current[0] - range[0]) > 0.0001 || Math.abs(current[1] - range[1]) > 0.0001;
+  if (changedRange) {
+    const before = historyState();
+    loopItem.loopPairs[loopItem.activeLoopPair] = range;
+    applyRange(loopItem);
+    if (seekToStart) seekVideo(loopItem, range[0]);
+    changed(before);
+  }
+  slider.noUiSlider.set(rangeOf(loopItem));
+  refreshLoop();
+}
+
+function setLoopPoint(index, seconds) {
+  if (!hasDuration(loopItem)) return;
+  const [start, end] = rangeOf(loopItem);
+  const percent = clamp(seconds / loopItem.duration * 100, 0, 100);
+  const range = index === 0 ? [percent, end] : [start, percent];
+  if (!Number.isFinite(seconds) || range[1] - range[0] < minimumRange) {
+    toast('Enter a time between 0 and the video duration, with start before end.');
+    [startField.value, endField.value] = rangeOf(loopItem).map(value => timeLabel(loopItem.duration * value / 100));
+    return;
+  }
+  updateRange(range, index === 0);
+}
+
+for (const [index, field] of [startField, endField].entries()) {
+  field.addEventListener('change', () => setLoopPoint(index, parseTime(field.value)));
+  field.addEventListener('keydown', event => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      field.blur();
+    }
+  });
+}
+
+scrub.addEventListener('input', () => {
+  if (!hasDuration(loopItem)) return;
+  const target = Number(scrub.value);
+  setPlayback(loopItem, false);
+  seekVideo(loopItem, target);
+});
+
+function openLoop(item) {
+  if (!isVideo(item)) return;
+  loopItem = item;
+  loopPanel.hidden = false;
+  slider.noUiSlider.set(rangeOf(item));
+  refreshLoop();
+}
+
+function closeLoop() {
+  loopItem = null;
+  loopPanel.hidden = true;
+}
+
+function setPlayback(item, playing) {
+  if (!isVideo(item) || item.videoFailed) return;
+  item.videoPaused = !playing;
+  syncVideoPlayback(item);
+}
+
+function syncVideoPlayback(item) {
+  if (!isVideo(item) || item.videoFailed || !item.node.isConnected) return;
+  const visible = item.videoVisible && !document.hidden;
+  const active = visible && (item.videoHovered || (selected.size === 1 && selected.has(item)));
+  const playing = active && !item.videoPaused;
+  if (usesVideoCanvas(item)) {
+    setWebVideoVisibility(item, visible && (active || (!item.videoHasFrame && !item.videoPreviewDeferred)), active, playing);
+  }
+  if (item.playing === playing) return;
+  item.playing = playing;
+  if (playing && hasDuration(item)) {
+    const [start, end] = item.loopEnabled ? rangeOf(item) : [0, 100];
+    const percent = item.time / item.duration * 100;
+    if (percent < start || percent >= end) seekVideo(item, start);
+  }
+  if (usesVideoCanvas(item)) {
+    controlVideoCanvas(item, 'play', item.playing);
+  } else if (item.type === 'youtube') {
+    sendPlayer(item, 'play', item.playing);
+  } else if (item.playing) {
+    item.media.play().catch(error => {
+      if (error.name !== 'AbortError' && item.playing) setPlayback(item, false);
+    });
+  } else {
+    item.media.pause();
+  }
+  if (loopItem === item) refreshPlay();
+}
+
+function showLinkEditor() {
+  element('editor-title').textContent = 'Add a media link';
+  element('editor-submit').textContent = 'Add to board';
+  element('link-value').value = '';
+  element('editor-error').hidden = true;
+  dialog.showModal();
+  element('link-value').focus();
+}
+
+function noteHeight(item, text) {
+  const lineCount = text.split('\n').reduce((count, line) => count + Math.max(1, Math.ceil(line.length / 23)), 0);
+  return Math.max(item.width * 0.28, (lineCount * 1.35 + 1.5) * item.width / 14);
+}
+
+function editNote(item, position) {
+  if (editingNote) finishNote();
+  const before = historyState();
+  const isNew = !item;
+  if (isNew) {
+    const width = 235 / view.scale;
+    item = addItem({ type: 'text', path: '', name: 'Note', x: position.x, y: position.y, width, height: width * 0.28 });
+  }
+  setSelection([item]);
+  editingNote = { item, before, isNew, height: item.height };
+  const note = item.media;
+  item.node.classList.add('editing');
+  note.contentEditable = 'plaintext-only';
+  note.dataset.placeholder = 'Write a note…';
+  note.setAttribute('role', 'textbox');
+  note.setAttribute('aria-label', 'Note text');
+  note.setAttribute('aria-multiline', 'true');
+  note.addEventListener('input', resizeNote);
+  note.addEventListener('blur', commitNote, { once: true });
+  note.focus();
+  const caret = document.getSelection();
+  caret.selectAllChildren(note);
+  caret.collapseToEnd();
+}
+
+function resizeNote() {
+  const { item, height } = editingNote;
+  item.height = Math.max(height, noteHeight(item, item.media.innerText));
+  renderItem(item);
+}
+
+function commitNote() {
+  finishNote();
+}
+
+function finishNote(cancel = false) {
+  if (!editingNote) return;
+  const { item, before, isNew, height } = editingNote;
+  editingNote = null;
+  const note = item.media;
+  const text = note.innerText.trim();
+  note.removeEventListener('blur', commitNote);
+  note.removeEventListener('input', resizeNote);
+  note.removeAttribute('contenteditable');
+  note.removeAttribute('role');
+  note.removeAttribute('aria-label');
+  note.removeAttribute('aria-multiline');
+  item.node.classList.remove('editing');
+  if (isNew && (cancel || !text)) {
+    item.node.remove();
+    items.splice(items.indexOf(item), 1);
+    setSelection([]);
+    return;
+  }
+  if (cancel || text === item.path) {
+    item.height = height;
+    note.textContent = item.path;
+    renderItem(item);
+    return;
+  }
+  item.path = text;
+  note.textContent = text;
+  item.height = Math.max(height, noteHeight(item, text));
+  renderItem(item);
+  changed(before);
+}
+
+element('editor-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const submit = element('editor-submit');
+  submit.disabled = true;
+  try {
+    const media = await api.resolveLink(element('link-value').value);
+    if (!media) throw new Error('Paste a public HTTPS video page or a direct media URL.');
+    if (!dialog.open) return;
+    addGroup([media]);
+    dialog.close();
+  } catch (error) {
+    const message = element('editor-error');
+    message.textContent = error.message || String(error);
+    message.hidden = false;
+  } finally {
+    submit.disabled = false;
+  }
+});
+
+async function run(action, value) {
+  if (busy) return;
+  if (editingNote && action !== 'note-edit') finishNote();
+  const onBoard = ['new', 'open', 'open-path', 'save', 'save-as', 'media', 'drop'];
+  if (onBoard.includes(action)) busy = true;
+  const single = selected.size === 1 ? [...selected][0] : null;
+  try {
+    switch (action) {
+      case 'new':
+        if (await canReplace('Create new board')) clearBoard();
+        break;
+      case 'open': await open(); break;
+      case 'open-path': await open(value); break;
+      case 'save': await save(); break;
+      case 'save-as': await save(true); break;
+      case 'media': addGroup(await api.selectMedia()); break;
+      case 'drop': {
+        const files = value.files;
+        if (files.length) {
+          const result = await api.dropFiles(files);
+          if (result.board && !await open(result.board)) break;
+          addGroup(result.items, value.point);
+          if (result.board || result.items.length) {
+            if (result.skipped) toast(result.skipped + ' unsupported file(s).');
+            break;
+          }
+          if (result.skipped) toast(result.skipped + ' unsupported file(s).');
+        }
+        if (value.link) {
+          const media = await api.resolveLink(value.link.url, value.link.type);
+          if (media) addGroup([media], value.point);
+          else toast('Drag a public video link or a direct media URL.');
+        } else if (!files.length) {
+          toast('Drag a media file or a public video link.');
+        }
+        break;
+      }
+      case 'link': showLinkEditor(); break;
+      case 'note-edit': if (single?.type === 'text' && !editingNote) editNote(single); break;
+      case 'undo': restoreHistory(undoStack, redoStack); break;
+      case 'redo': restoreHistory(redoStack, undoStack); break;
+      case 'copy':
+        if (selected.size) {
+          await api.copy(items.filter(item => selected.has(item)).map(referenceSnapshot));
+          clipboardOffset = 0;
+          toast('Copied ' + selected.size + (selected.size === 1 ? ' reference' : ' references'));
+        }
+        break;
+      case 'paste': await pasteReferences(); break;
+      case 'duplicate': cloneGroup(items.filter(item => selected.has(item)), 24); break;
+      case 'select-all': setSelection(items); break;
+      case 'delete': deleteSelection(); break;
+      case 'select': case 'hand': case 'pen': case 'marker': setTool(action); break;
+      case 'note': setTool(tool === 'note' ? 'select' : 'note'); break;
+      case 'ink-tool': setTool(tool === inkTool ? 'select' : inkTool); break;
+      case 'shape-tool': setTool(tool === 'shape' ? 'select' : 'shape'); break;
+      case 'shape': shape = value; setTool('shape'); break;
+      case 'tool-menu': toggleShelfMenu(value); break;
+      case 'color':
+        ink = value;
+        for (const button of document.querySelectorAll('[data-color]')) {
+          button.setAttribute('aria-checked', String(button.dataset.color === ink));
+        }
+        setTool(['shape', 'marker'].includes(tool) ? tool : inkTool);
+        break;
+      case 'fit': fit(); break;
+      case 'zoom-in': zoom(view.scale * 1.25); break;
+      case 'zoom-out': zoom(view.scale / 1.25); break;
+      case 'zoom-reset': zoom(1); break;
+      case 'trim': openLoop(single); break;
+      case 'trim-close': closeLoop(); break;
+      case 'play': if (loopItem) setPlayback(loopItem, !loopItem.playing); break;
+      case 'loop-reset': updateRange([0, 100]); break;
+      case 'loop-set-start': if (loopItem) setLoopPoint(0, loopItem.time); break;
+      case 'loop-set-end': if (loopItem) setLoopPoint(1, loopItem.time); break;
+      case 'loop-replay':
+        if (loopItem) {
+          seekVideo(loopItem, rangeOf(loopItem)[0]);
+          setPlayback(loopItem, true);
+        }
+        break;
+      case 'loop-toggle':
+        if (loopItem) {
+          const before = historyState();
+          loopItem.loopEnabled = !loopItem.loopEnabled;
+          applyRange(loopItem);
+          refreshLoop();
+          changed(before);
+        }
+        break;
+      case 'pin': case 'minimize': case 'maximize': case 'close':
+        await api.windowAction(action);
+        break;
+      case 'board-menu': {
+        const bounds = element('board-title').getBoundingClientRect();
+        await api.menu('board', { x: bounds.left, y: bounds.bottom, canUndo: Boolean(undoStack.length), canRedo: Boolean(redoStack.length) });
+        break;
+      }
+      case 'help': element('help').showModal(); break;
+      case 'preview-reload': await loadVideoPreview(); break;
+      case 'dialog-close': value.closest('dialog')?.close(); break;
+    }
+  } catch (error) {
+    toast(String(error.message || error).replace(/^Error invoking remote method '[^']+': Error: /, ''));
+  } finally {
+    if (onBoard.includes(action)) busy = false;
+  }
+}
+
+for (const button of document.querySelectorAll('[data-color]')) {
+  button.style.setProperty('--swatch', button.dataset.color);
+}
+document.addEventListener('click', event => {
+  const button = event.target.closest('button[data-action]');
+  if (!button) return;
+  const inMenu = button.closest('.tool-menu');
+  run(button.dataset.action, button.dataset.color || button.dataset.shape || button);
+  if (inMenu) closeShelfMenu(true);
+});
+
+const modifierActions = {
+  a: 'select-all', c: 'copy', d: 'duplicate', v: 'paste',
+  l: 'open', n: 'new', o: 'open', s: 'save', w: 'close', f: 'maximize', m: 'minimize', h: 'help', z: 'undo', y: 'redo',
+};
+const keyActions = { v: 'select', h: 'hand', p: 'pen', m: 'marker', s: 'shape-tool', t: 'note', f: 'fit', i: 'loop-set-start', o: 'loop-set-end', delete: 'delete', backspace: 'delete', '+': 'zoom-in', '=': 'zoom-in', '-': 'zoom-out', '0': 'zoom-reset' };
+const shiftedActions = { s: 'save-as', z: 'redo' };
+document.addEventListener('keydown', event => {
+  if (document.querySelector('dialog[open]')) return;
+  const key = event.key.toLowerCase();
+  const modifier = isMac ? event.metaKey : event.ctrlKey;
+  if (event.target.closest('[contenteditable], input, textarea')) {
+    if (editingNote && (key === 'escape' || (key === 'enter' && modifier))) {
+      event.preventDefault();
+      finishNote(key === 'escape');
+      board.focus();
+    } else if (editingNote && key === 's' && modifier) {
+      event.preventDefault();
+      run(event.shiftKey ? 'save-as' : 'save');
+    }
+    return;
+  }
+  if (key === ' ' && event.target.tagName !== 'BUTTON') {
+    event.preventDefault();
+    space = true;
+    board.classList.add('space');
+    return;
+  }
+  if (key === 'escape') {
+    closeLoop();
+    setSelection([]);
+    setTool('select');
+    return;
+  }
+  const action = modifier ? ((event.shiftKey && shiftedActions[key]) || modifierActions[key]) : keyActions[key];
+  if (!action) return;
+  event.preventDefault();
+  if (!event.repeat || action.startsWith('zoom')) run(action);
+});
+function resetSpace() {
+  space = false;
+  board.classList.remove('space');
+}
+document.addEventListener('keyup', event => { if (event.key === ' ') resetSpace(); });
+window.addEventListener('blur', resetSpace);
+document.addEventListener('dragenter', event => {
+  event.preventDefault();
+  dragDepth += 1;
+  element('drop-target').hidden = false;
+});
+document.addEventListener('dragover', event => {
+  event.preventDefault();
+  event.dataTransfer.dropEffect = 'copy';
+});
+document.addEventListener('dragleave', () => {
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (!dragDepth) element('drop-target').hidden = true;
+});
+
+function droppedLink(transfer) {
+  const uri = transfer.getData('text/uri-list').split(/\r?\n/).find(line => /^https?:\/\//i.test(line));
+  const text = transfer.getData('text/plain').trim();
+  const html = transfer.getData('text/html');
+  const download = /^video\/[^:]+:[^:]*:(https?:\/\/.+)$/i.exec(transfer.getData('DownloadURL'));
+  if (html) {
+    const tree = new DOMParser().parseFromString(html, 'text/html');
+    const link = [uri, text, tree.querySelector('a[href]')?.getAttribute('href')].find(value =>
+      /^https?:\/\/(?:(?:www\.|m\.)?(?:youtube\.com|youtu\.be|facebook\.com|instagram\.com|vimeo\.com|dailymotion\.com)|(?:www\.|m\.|vm\.|vt\.)?tiktok\.com|dai\.ly)\//i.test(value || ''));
+    if (link) return { url: link };
+    const video = tree.querySelector('video[src], video source[src]');
+    if (video) {
+      const src = video.getAttribute('src');
+      if (/^https?:\/\//i.test(src)) return { url: src, type: 'video' };
+      if (uri && src && !/^[a-z][a-z\d+.-]*:/i.test(src)) return { url: new URL(src, uri).href, type: 'video' };
+    }
+    if (download) return { url: download[1], type: 'video' };
+    const href = tree.querySelector('a[href]')?.getAttribute('href');
+    const image = tree.querySelector('img[src]')?.getAttribute('src');
+    const url = [uri, href, text, image].find(value => /^https?:\/\//i.test(value || ''));
+    if (url) return { url, type: url === image ? 'image' : undefined };
+  }
+  if (download) return { url: download[1], type: 'video' };
+  const url = uri || (/^https?:\/\//i.test(text) ? text : null);
+  return url ? { url } : null;
+}
+
+document.addEventListener('drop', event => {
+  event.preventDefault();
+  dragDepth = 0;
+  element('drop-target').hidden = true;
+  run('drop', {
+    point: screenPoint(event),
+    files: Array.from(event.dataTransfer.files),
+    link: droppedLink(event.dataTransfer),
+  });
+});
+
+function refreshWindow({ pinned, maximized }) {
+  const pin = element('pin');
+  pin.setAttribute('aria-pressed', String(pinned));
+  setIcon(pin.querySelector('i'), pinned ? 'pin-active' : 'pin');
+  const maximize = element('maximize');
+  maximize.title = maximized ? 'Restore' : 'Maximize';
+  maximize.setAttribute('aria-label', maximize.title);
+  setIcon(maximize.querySelector('i'), maximized ? 'restore' : 'square');
+}
+for (const button of document.querySelectorAll('button[title]')) {
+  button.dataset.tip = button.title;
+  if (button.closest('.titlebar, .toolbar')) button.dataset.tipSide = 'bottom';
+}
+api.onWindowState(refreshWindow);
+api.onCommand(run);
+api.onFilesDropped?.(({ paths, x, y }) => run('drop', { files: paths, point: screenPoint({ clientX: x, clientY: y }) }));
+api.getWindowState().then(refreshWindow).catch(error => toast(error.message));
+renderView();
+refreshStatus();

@@ -1,38 +1,31 @@
-# Why?
-This is a remake/clone of pureRef, a program that allows you to view images on top of other windows. This is useful for artists who want to reference images while drawing, or for people who want to view images while playing games. Where AnimRef differs is it adds gif, video, and youtube support. The movement of a video for a reference offers a lot of information like depth and scale that a still image can't. This is one of the key parts of what make in person figure drawing so important. It also seems like pureref has no intention of ever adding this feature. 
+# Frame
 
-🚀 You should still support [PureRef](https://www.pureref.com/) if you can! 🚀
+Frame là bảng tham chiếu đa phương tiện cho Windows, chạy trên Rust, Tauri và WebView2. Giao diện dùng [Supply UI](https://supply.family/ui/) với mã gốc `sui2-bc2eb32-gn-ps-r12-d105-s175-ml-fd`, chế độ tối mặc định và [Lucide](https://lucide.dev/).
 
-# Example Previews
-![First preview](github_page/1.gif)
-### Youtube video trimming to loop only a specific portion
-![second preview](github_page/2.gif)
+## Trên canvas
 
-# How to use
-Download from releases here: [Releases](https://github.com/lettucegoblin/AnimRef/releases)
-Windows, Mac, and linux support(need testing on mac and linux; If you're on these platforms please mention how they are in the issues)
+- Kéo thả tệp, kéo liên kết từ trình duyệt, dán bằng **Ctrl+V** hoặc chọn **Link**. Video công khai có thể phát trực tiếp trên canvas khi trang cho phép xem trước. Frame lấy tỷ lệ từ khung hình nguồn.
+- Xem ảnh, GIF, APNG, WebP động và video trực tiếp. Thẻ media có góc bo nhẹ. TIFF và PSD có thể tạo ảnh xem trước.
+- Phát âm thanh ngay trên thẻ và dùng **Orbit** để xoay các mô hình glTF, GLB, OBJ, STL, PLY, FBX, 3MF hoặc USDZ tương thích.
+- Audio và video mặc định tắt tiếng. Video chạy khi rê chuột lên thẻ hoặc chọn riêng một video. Nút loa bật hoặc tắt âm thanh của từng thẻ.
+- PDF, bảng tính, phông chữ, lưu trữ, ảnh HEIC và Camera RAW hiện dưới dạng thẻ tệp. Thẻ văn bản, Markdown, CSV và mã nguồn có đoạn xem trước ngắn. **Open file** mở tệp trong ứng dụng mặc định.
+- Kéo từ vùng trống để quét chọn. Giữ **Shift** để chọn thêm. **Ctrl+D** nhân bản vùng chọn. **Ctrl+Z** hoàn tác, **Ctrl+Shift+Z** làm lại.
+- Thanh công cụ ngang có **Pen/Marker**, **Shape** và **Text**. Dùng **P** cho bút, **M** cho marker, **S** để vẽ hình chữ nhật, ellipse hoặc mũi tên và **T** để bấm lên canvas rồi gõ ghi chú. Nhấn **V** hoặc **Esc** để quay về chọn thẻ.
+- Kéo chuột phải để di chuyển cửa sổ. Kéo chuột giữa hoặc giữ **Space** để di chuyển canvas. Cuộn hoặc giữ **Ctrl+Space** và kéo để thu phóng.
+- Chọn video rồi bấm **Loop** hoặc nhấp đúp để đặt hai mốc. Khả năng phát tệp phụ thuộc codec mà WebView2 hỗ trợ. Với video yêu cầu đăng nhập, có DRM hoặc bị giới hạn xem trước, thẻ video có nút **Open video page** để mở trang nguồn.
 
-## Shortcuts
-   - Load - Ctrl+L
-   - Save - Ctrl+S
-   - New Scene - Ctrl+N
-   - Close - Ctrl+W
-   - Maximize - Ctrl+F
-   - Minimize - Ctrl+M
-## Want to add/suggest more shortcuts?
-Use the contribution guide below and check out the issue here: https://github.com/lettucegoblin/AnimRef/issues/9
-# Contributing
-I've added a bunch of [issues](https://github.com/lettucegoblin/AnimRef/issues) that are good starters. 
-If you want to contribute i recommend [this guide](https://www.dataschool.io/how-to-contribute-on-github/) if you're unfamiliar with the process. Feel free to contribute however you'd like!
+Frame lưu bảng dưới dạng `.frame` và có thể mở bảng AnimRef `.purgif`. Ảnh và video từ ổ đĩa được lưu theo đường dẫn nguồn. Ảnh dán trực tiếp từ clipboard, ghi chú và nét vẽ nằm trong tệp bảng.
 
-## List of contributors so far!
-- [Curtrell-Trott](https://github.com/Curtrell-Trott) https://github.com/lettucegoblin/AnimRef/pull/10
+## Chạy và đóng gói
 
-## Building guide
-- if you're looking to contribute prob fork the repo and then clone that locally. use guide above if unfamiliar.
-- Install nodejs(I use node version 19)
-- in the local repo run `npm install`
-- Running: `npm run start`
-- Packaging: `npm run package` this makes a simple runnable non-installer(.exe for Windows, .dmg for macOS, or .deb for Linux) in out/AnimRef...
-- Make: `npm run make` this makes an installer in out/make
-- For debugging you can press Control+Shift+I to open the dev console.
+Cần Node.js 22.12 trở lên, Rust stable, MSVC với Windows SDK và Microsoft Edge WebView2 Runtime.
+
+```sh
+npm ci
+npm start
+npm run package
+```
+
+Bản portable nằm trong thư mục `out/frame-<version>/`. Mở trực tiếp `Frame.exe` trên máy có WebView2 Runtime. Bản Electron cũ vẫn có thể chạy bằng `npm run start:electron`.
+
+Frame phát triển từ [AnimRef](https://github.com/lettucegoblin/AnimRef) của lettucegoblin theo [giấy phép MIT](LICENSE).

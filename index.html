@@ -1,36 +1,154 @@
-<!DOCTYPE html>
-<html id="root">
-  <head>
-    <meta charset="UTF-8" />
-    <title>AnimRef Gif Support</title>
-    <meta
-      http-equiv="Content-Security-Policy"
-      content="script-src 'self' 'unsafe-inline' https://www.youtube.com;"
-    />
-    <link rel="stylesheet" href="index.css" />
-    <link href="node_modules/nouislider/dist/nouislider.css" rel="stylesheet" />
-    <script src="node_modules/nouislider/dist/nouislider.js"></script>
-    <script src="https://www.youtube.com/iframe_api" defer></script>
-    <script src="renderer.js" defer></script>
-  </head>
-
-  <body>
-    <div id="hiddenTextTester"></div>
-    <div id="editVideoTools" class="hide">
-      <div class="timeline">
-        <div id="slider"><div id="progressbar"></div></div>
+<!doctype html>
+<html lang="en" data-ui-style="simple" data-ui-theme="sui2-bc2eb32-gn-ps-r12-d105-s175-ml-fd">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' frame-media: https: http: data:; media-src frame-media: https: http:; frame-src http://127.0.0.1:*; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <title>Frame</title>
+  <link rel="stylesheet" href="node_modules/nouislider/dist/nouislider.css">
+  <link rel="stylesheet" href="supply-ui.css">
+  <link rel="stylesheet" href="node_modules/@fontsource-variable/dm-sans/index.css">
+  <link rel="stylesheet" href="node_modules/@fontsource/courier-prime/400.css">
+  <link rel="stylesheet" href="node_modules/@fontsource/courier-prime/700.css">
+  <link rel="stylesheet" href="theme.css">
+  <link rel="stylesheet" href="index.css">
+  <script src="node_modules/nouislider/dist/nouislider.js" defer></script>
+  <script src="icons/lucide.js" defer></script>
+  <script src="renderer.js" defer></script>
+</head>
+<body>
+  <header class="titlebar">
+    <div class="brand"><img src="images/frame.png" alt=""><strong>Frame</strong></div>
+    <button id="board-title" class="ui-btn ui-btn--sm ui-btn--ghost board-title" data-action="board-menu" title="Board menu" aria-label="Board menu">
+      <span id="dirty" hidden></span><span id="board-name">Untitled board</span><i data-icon="chevron"></i>
+    </button>
+    <div class="title-spacer" id="title-drag"></div>
+    <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost pin" id="pin" data-action="pin" title="Always on top" aria-label="Always on top" aria-pressed="false"><i data-icon="pin"></i></button>
+    <div class="window-buttons">
+      <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" data-action="minimize" title="Minimize" aria-label="Minimize"><i data-icon="minus"></i></button>
+      <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" id="maximize" data-action="maximize" title="Maximize" aria-label="Maximize"><i data-icon="square"></i></button>
+      <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost close-window" data-action="close" title="Close" aria-label="Close"><i data-icon="close"></i></button>
+    </div>
+  </header>
+  <main id="board" class="board" aria-label="Reference canvas" data-tool="select" tabindex="0">
+    <nav class="ui-toolbar ui-popup board-actions toolbar-actions" aria-label="Board files">
+      <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" data-action="open" title="Open board (Ctrl+O)" aria-label="Open board"><i data-icon="folder"></i></button>
+      <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" data-action="save" title="Save board (Ctrl+S)" aria-label="Save board"><i data-icon="save"></i></button>
+      <span class="ui-separator ui-separator--vertical" aria-hidden="true"></span>
+      <button class="ui-btn ui-btn--sm ui-btn--ghost link-button" data-action="link" title="Add a link" aria-label="Add a link"><i data-icon="link"></i><span>Link</span></button>
+      <button id="toolbar-media" class="ui-btn ui-btn--sm ui-btn--outline" data-action="media" title="Add media" aria-label="Add media"><i data-icon="add-media"></i><span>Add media</span></button>
+    </nav>
+    <div id="world"></div>
+    <div id="empty">
+      <div class="motion-stack" aria-hidden="true">
+        <div class="motion-print left-print"></div><div class="motion-print right-print"></div><div class="motion-print center-print"></div>
       </div>
+      <h1>Collect what moves you.</h1>
+      <p>A reference board for stills, motion, and the notes in between.</p>
+      <div class="empty-actions">
+        <button class="ui-btn ui-btn--sm ui-btn--primary" data-action="media"><i data-icon="add-media"></i>Add media</button>
+        <button class="ui-btn ui-btn--sm ui-btn--outline" data-action="link"><i data-icon="link"></i>Add a link</button>
+      </div>
+      <div class="empty-hint">Drop files anywhere <span></span> <kbd class="ui-kbd" id="paste-key">Ctrl V</kbd> to paste</div>
     </div>
-
-    <div id="eventTrigger"></div>
-    <div id="welcome">
-      <h1>
-        There's nothing here!<br />
-        Drop some images to get started.
-      </h1>
-      <p>(Ctrl+H for additional help)</p>
+    <div id="marquee" hidden></div>
+    <canvas id="ink-preview" hidden></canvas>
+    <div id="drop-target" hidden><i data-icon="plus"></i>Drop to add to your board</div>
+    <div id="toast" class="ui-toast" role="status" hidden></div>
+    <section class="ui-card" id="loop-panel" aria-label="Video loop" hidden>
+      <div class="loop-top">
+        <div class="loop-title"><strong>Video loop</strong><span id="loop-source"></span></div>
+        <button id="loop-toggle" class="ui-btn ui-btn--sm ui-btn--outline button outline" data-action="loop-toggle" aria-pressed="true"><i data-icon="repeat"></i> Loop</button>
+        <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost icon-button" data-action="trim-close" title="Close video loop" aria-label="Close video loop"><i data-icon="close"></i></button>
+      </div>
+      <div class="loop-timeline" id="loop-timeline">
+        <div class="loop-row"><span>Loop range</span><output id="loop-duration"></output></div>
+        <div id="loop-slider" aria-label="Loop start and end"></div>
+        <div class="loop-row"><label for="loop-scrub">Playhead</label><output id="loop-label" for="loop-scrub"></output></div>
+        <input id="loop-scrub" type="range" min="0" max="100" step="0.01" value="0">
+      </div>
+      <div class="loop-points">
+        <label class="loop-point">Start<input class="ui-input" id="loop-start" autocomplete="off" inputmode="decimal" placeholder="0:00.0"></label>
+        <button class="ui-btn ui-btn--sm ui-btn--outline button outline" data-action="loop-set-start" title="Set start to the playhead">Set start</button>
+        <label class="loop-point">End<input class="ui-input" id="loop-end" autocomplete="off" inputmode="decimal" placeholder="0:00.0"></label>
+        <button class="ui-btn ui-btn--sm ui-btn--outline button outline" data-action="loop-set-end" title="Set end to the playhead">Set end</button>
+      </div>
+      <div class="loop-bottom">
+        <button class="ui-btn ui-btn--sm ui-btn--primary button primary" id="loop-play" data-action="play"><i data-icon="pause"></i><span>Pause</span></button>
+        <button class="ui-btn ui-btn--sm ui-btn--outline button outline" data-action="loop-replay" title="Play from loop start"><i data-icon="restart"></i> Play from start</button>
+        <button class="ui-btn ui-btn--sm ui-btn--ghost button loop-reset" data-action="loop-reset">Reset range</button>
+      </div>
+    </section>
+    <nav id="tool-shelf" class="ui-toolbar ui-popup tool-shelf" aria-label="Canvas tools" tabindex="0" aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown Home">
+      <div id="shelf-tools" class="ui-toolbar shelf-tools" role="toolbar" aria-label="Drawing and editing tools">
+        <div class="tool-split">
+          <button id="ink-tool" type="button" class="ui-btn ui-btn--ghost tool" data-action="ink-tool" title="Pen (P)" aria-pressed="false"><i data-icon="pen"></i><span>Pen</span></button>
+          <button type="button" class="ui-btn ui-btn--icon ui-btn--ghost split-toggle" data-action="tool-menu" aria-label="Choose Pen, Marker or color" aria-haspopup="menu" aria-expanded="false" aria-controls="ink-menu"><i data-icon="chevron"></i></button>
+          <div id="ink-menu" class="ui-popup tool-menu" role="menu" aria-label="Pen and Marker" hidden>
+            <div role="group" aria-label="Drawing tool">
+              <button type="button" class="ui-menu-item" role="menuitemradio" data-action="pen" aria-checked="true"><i data-icon="pen"></i><span>Pen</span><kbd class="ui-kbd">P</kbd></button>
+              <button type="button" class="ui-menu-item" role="menuitemradio" data-action="marker" aria-checked="false"><i data-icon="marker"></i><span>Marker</span><kbd class="ui-kbd">M</kbd></button>
+            </div>
+            <span class="ui-separator" role="separator"></span>
+            <div class="pen-color" role="group" aria-label="Drawing color">
+              <button type="button" class="ui-menu-item" role="menuitemradio" data-action="color" data-color="#d8fa75" aria-checked="true">Lime</button>
+              <button type="button" class="ui-menu-item" role="menuitemradio" data-action="color" data-color="#f2f3eb" aria-checked="false">White</button>
+              <button type="button" class="ui-menu-item" role="menuitemradio" data-action="color" data-color="#f6a388" aria-checked="false">Coral</button>
+            </div>
+          </div>
+        </div>
+        <div class="tool-split">
+          <button id="shape-tool" type="button" class="ui-btn ui-btn--ghost tool" data-action="shape-tool" title="Shape (S)" aria-pressed="false"><i data-icon="shape"></i><span>Shape</span></button>
+          <button type="button" class="ui-btn ui-btn--icon ui-btn--ghost split-toggle" data-action="tool-menu" aria-label="Choose shape" aria-haspopup="menu" aria-expanded="false" aria-controls="shape-menu"><i data-icon="chevron"></i></button>
+          <div id="shape-menu" class="ui-popup tool-menu" role="menu" aria-label="Shape tools" hidden>
+            <button type="button" class="ui-menu-item" role="menuitemradio" data-action="shape" data-shape="rectangle" aria-checked="true"><i data-icon="rectangle"></i><span>Rectangle</span></button>
+            <button type="button" class="ui-menu-item" role="menuitemradio" data-action="shape" data-shape="ellipse" aria-checked="false"><i data-icon="ellipse"></i><span>Ellipse</span></button>
+            <button type="button" class="ui-menu-item" role="menuitemradio" data-action="shape" data-shape="arrow" aria-checked="false"><i data-icon="arrow"></i><span>Arrow</span></button>
+          </div>
+        </div>
+        <button type="button" class="ui-btn ui-btn--ghost tool" data-action="note" aria-pressed="false" title="Text note (T)"><i data-icon="note"></i><span>Text</span></button>
+      </div>
+    </nav>
+  </main>
+  <footer class="statusbar">
+    <div class="status-left"><i data-icon="grid"></i><span class="ui-mono" id="board-status" aria-live="polite">0 references</span></div>
+    <div id="selection-actions" hidden>
+      <button class="ui-btn ui-btn--sm ui-btn--ghost button status-loop" id="open-loop" data-action="trim" title="Edit video loop" hidden><i data-icon="repeat"></i> Loop</button>
+      <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost icon-button" data-action="duplicate" title="Duplicate (Ctrl+D)" aria-label="Duplicate selection"><i data-icon="copy"></i></button>
+      <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost icon-button" data-action="delete" title="Delete" aria-label="Delete selection"><i data-icon="trash"></i></button>
     </div>
-    <div id="itemHolder"></div>
-    <div id="workspaceBox"></div>
-  </body>
+    <div class="status-right">
+      <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost icon-button" data-action="zoom-out" title="Zoom out" aria-label="Zoom out"><i data-icon="zoom-out"></i></button>
+      <button class="ui-btn ui-btn--sm ui-btn--ghost" id="zoom" data-action="zoom-reset" title="Reset zoom">100%</button>
+      <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost icon-button" data-action="zoom-in" title="Zoom in" aria-label="Zoom in"><i data-icon="zoom-in"></i></button>
+      <span class="divider"></span>
+      <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost icon-button" data-action="fit" title="Fit board (F)" aria-label="Fit board"><i data-icon="fit"></i></button>
+      <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost icon-button" data-action="help" title="Keyboard shortcuts" aria-label="Keyboard shortcuts"><i data-icon="help"></i></button>
+    </div>
+  </footer>
+  <dialog class="ui-dialog" id="editor">
+    <form id="editor-form">
+      <header><h2 id="editor-title"></h2><button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost icon-button" type="button" data-action="dialog-close" title="Close" aria-label="Close"><i data-icon="close"></i></button></header>
+      <label>Media URL<input class="ui-input" id="link-value" type="url" placeholder="https://…" autocomplete="off" spellcheck="false"></label>
+      <p id="editor-error" role="alert" hidden></p>
+      <div class="editor-actions"><button class="ui-btn ui-btn--sm ui-btn--outline button outline" type="button" data-action="dialog-close">Cancel</button><button class="ui-btn ui-btn--sm ui-btn--primary button primary" type="submit" id="editor-submit"></button></div>
+    </form>
+  </dialog>
+  <dialog class="ui-dialog" id="help">
+    <header><h2>Keyboard shortcuts</h2><button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost icon-button" data-action="dialog-close" title="Close" aria-label="Close"><i data-icon="close"></i></button></header>
+    <dl id="shortcuts"></dl>
+  </dialog>
+  <dialog class="ui-dialog" id="video-preview" aria-labelledby="video-preview-title">
+    <header>
+      <h2 id="video-preview-title">Video preview</h2>
+      <div class="preview-actions">
+        <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost icon-button" data-action="preview-reload" title="Reload preview" aria-label="Reload preview"><i data-icon="reload"></i></button>
+        <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost icon-button" data-action="dialog-close" title="Close preview" aria-label="Close preview" autofocus><i data-icon="close"></i></button>
+      </div>
+    </header>
+    <div id="video-preview-surface">
+      <p id="video-preview-message" role="status">Loading video preview…</p>
+    </div>
+  </dialog>
+</body>
 </html>

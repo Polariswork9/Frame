@@ -1,0 +1,38 @@
+import { spawnSync, spawn } from 'node:child_process';
+import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import { zipSync } from 'fflate';
+
+const args = process.argv.slice(2);
+const launcher = args.includes('--launch');
+if (process.platform !== 'win32') throw new Error('The portable build script targets Windows.');
+const root = path.resolve(import.meta.dirname, '..');
+const framePackage = JSON.parse(await readFile(path.join(root, 'src-tauri', 'tauri.conf.json'), 'utf8'));
+const env = { ...process.env };
+const localToolchain = path.join(env.LOCALAPPDATA || '', 'FrameBuild');
+const localCargo = path.join(localToolchain, 'cargo', 'bin', 'cargo.exe');
+const cargo = existsSync(localCargo) ? localCargo : 'cargo';
+if (cargo === localCargo) {
+  env.CARGO_HOME ||= path.join(localToolchain, 'cargo');
+  env.RUSTUP_HOME ||= path.join(localToolchain, 'rustup');
+}
+const run = (command, commandArgs) => {
+  const result = spawnSync(command, commandArgs, { cwd: root, env, stdio: 'inherit', windowsHide: true });
+  if (result.error) throw result.error;
+  if (result.status) process.exit(result.status);
+};
+run(process.execPath, ['scripts/build-ui.mjs']);
+run(cargo, ['build', '--release', '--manifest-path', 'src-tauri/Cargo.toml']);
+const target = path.join(root, 'out', 'frame-' + framePackage.version);
+await mkdir(target, { recursive: true });
+const exe = path.join(target, 'Frame.exe');
+await copyFile(path.join(root, 'src-tauri', 'target', 'release', 'frame.exe'), exe);
+if (launcher) {
+  const child = spawn(exe, [], { detached: true, stdio: 'ignore', windowsHide: true });
+  child.unref();
+} else {
+  const zip = path.join(target, 'Frame-win32-x64-' + framePackage.version + '.zip');
+  await writeFile(zip, zipSync({ "Frame.exe": await readFile(exe) }, { level: 6 }));
+  console.log(zip);
+}

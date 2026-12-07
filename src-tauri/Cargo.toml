@@ -1,0 +1,36 @@
+[package]
+name = "frame"
+version = "2.0.6"
+description = "Desktop reference board for mixed media"
+edition = "2024"
+
+[build-dependencies]
+tauri-build = "2"
+
+[dependencies]
+tauri = { version = "2", features = ["protocol-asset"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+url = "2"
+uuid = { version = "1", features = ["v4"] }
+rfd = "0.17"
+arboard = "3"
+png = "0.18"
+tiny_http = "0.12"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+open = "5"
+image = { version = "0.25", default-features = false, features = ["tiff", "png"] }
+psd = "0.3"
+
+[target.'cfg(windows)'.dependencies]
+clipboard-win = "5"
+webview2-com = "0.39"
+windows-core = "0.62"
+
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
+[profile.release]
+strip = true
