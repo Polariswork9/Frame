@@ -1,0 +1,15 @@
+{
+  "bundle": {
+    "active": true,
+    "publisher": "Frame",
+    "resources": {
+      "../LICENSE": "licenses/FRAME-LICENSE.txt",
+      "../out/setup-licenses/MEDIABUNNY-LICENSE.txt": "licenses/MEDIABUNNY-LICENSE.txt",
+      "../out/setup-licenses/THIRD-PARTY.txt": "licenses/THIRD-PARTY.txt"
+    },
+    "windows": {
+      "allowDowngrades": false,
+      "nsis": { "installMode": "currentUser" }
+    }
+  }
+}

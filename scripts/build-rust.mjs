@@ -16,6 +16,8 @@ const cargo = existsSync(localCargo) ? localCargo : 'cargo';
 if (cargo === localCargo) {
   env.CARGO_HOME ||= path.join(localToolchain, 'cargo');
   env.RUSTUP_HOME ||= path.join(localToolchain, 'rustup');
+  const pathKey = Object.keys(env).find(key => key.toLowerCase() === 'path') ?? 'Path';
+  env[pathKey] = [path.dirname(localCargo), env[pathKey]].filter(Boolean).join(path.delimiter);
 }
 const run = (command, commandArgs) => {
   const result = spawnSync(command, commandArgs, { cwd: root, env, stdio: 'inherit', windowsHide: true });
@@ -42,4 +44,20 @@ if (launcher) {
     'licenses/THIRD-PARTY.txt': notice,
   }, { level: 6 }));
   console.log(zip);
+
+  if (args.includes('--setup')) {
+    const licenses = path.join(root, 'out', 'setup-licenses');
+    await mkdir(licenses, { recursive: true });
+    await Promise.all([
+      writeFile(path.join(licenses, 'MEDIABUNNY-LICENSE.txt'), license),
+      writeFile(path.join(licenses, 'THIRD-PARTY.txt'), notice),
+    ]);
+    const cli = path.join(root, 'node_modules', '@tauri-apps', 'cli', 'tauri.js');
+    run(process.execPath, [cli, 'bundle', '--bundles', 'nsis', '--ci', '--no-binary-patching',
+      '--config', 'src-tauri/tauri.setup.conf.json']);
+    const setup = path.join(target, 'FrameSetup.exe');
+    await copyFile(path.join(root, 'src-tauri', 'target', 'release', 'bundle', 'nsis',
+      `Frame_${framePackage.version}_x64-setup.exe`), setup);
+    console.log(setup);
+  }
 }

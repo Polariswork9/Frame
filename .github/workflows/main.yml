@@ -12,11 +12,13 @@ jobs:
           cache: npm
       - uses: dtolnay/rust-toolchain@stable
       - run: npm ci
-      - run: npm run package
+      - run: npm run package:setup
       - uses: actions/upload-artifact@v4
         with:
           name: Frame-Windows
-          path: out/frame-*/*.zip
+          path: |
+            out/frame-*/*.zip
+            out/frame-*/FrameSetup.exe
           if-no-files-found: error
 
   github-release:
@@ -42,9 +44,15 @@ jobs:
           mapfile -t assets < <(find portable -type f -name "Frame-win32-x64-${FRAME_TAG#v}.zip")
           test "${#assets[@]}" -eq 1
           asset="${assets[0]}"
+          setup="$(dirname "$asset")/FrameSetup.exe"
           test -s "$asset"
+          test -s "$setup"
           if gh release view "$FRAME_TAG" --repo "$FRAME_REPO" >/dev/null 2>&1; then
-            gh release view "$FRAME_TAG" --repo "$FRAME_REPO" --json assets --jq '.assets[].name' | grep -Fx "$(basename "$asset")"
+            names="$(gh release view "$FRAME_TAG" --repo "$FRAME_REPO" --json assets --jq '.assets[].name')"
+            grep -Fxq "$(basename "$asset")" <<< "$names"
+            if ! grep -Fxq "FrameSetup.exe" <<< "$names"; then
+              gh release upload "$FRAME_TAG" "$setup" --repo "$FRAME_REPO"
+            fi
             exit 0
           fi
-          gh release create "$FRAME_TAG" "$asset" --repo "$FRAME_REPO" --verify-tag --title "Frame ${FRAME_TAG#v}" --generate-notes
+          gh release create "$FRAME_TAG" "$asset" "$setup" --repo "$FRAME_REPO" --verify-tag --title "Frame ${FRAME_TAG#v}" --generate-notes
