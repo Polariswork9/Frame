@@ -512,7 +512,9 @@ fn popup(window: &WebviewWindow, state: &Runtime, value: &Value) -> Result<(), S
             .item(&redo)
             .separator()
             .text("save", "Save board")
-            .text("save-as", "Save board as…");
+            .text("save-as", "Save board as…")
+            .separator()
+            .text("board-health", "Board Health…");
     } else {
         menu = menu
             .text("paste", "Paste")

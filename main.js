@@ -378,6 +378,7 @@ function start() {
         divider, command('Undo', 'undo', { enabled: options.canUndo === true }),
         command('Redo', 'redo', { enabled: options.canRedo === true }),
         divider, command('Save board', 'save'), command('Save board as…', 'save-as'),
+        divider, command('Board Health…', 'board-health'),
       ];
       const itemMenu = [
         command('Paste', 'paste'),

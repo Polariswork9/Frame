@@ -17,6 +17,7 @@ const videoSurface = element('video-preview-surface');
 const shelf = element('tool-shelf');
 const shelfTools = element('shelf-tools');
 const canvasToggle = element('canvas-only');
+const selectionMenu = element('selection-menu');
 const loopPanel = element('loop-panel');
 const slider = element('loop-slider');
 const isMac = navigator.platform.startsWith('Mac');
@@ -81,6 +82,7 @@ const boardRecovery = createBoardRecovery(element('recovery-dialog'), {
 
 document.querySelectorAll('[data-icon]').forEach(icon => setIcon(icon, icon.dataset.icon));
 element('paste-key').textContent = modName + ' V';
+element('duplicate-key').textContent = modName + ' D';
 const canvasShortcut = modName + '+Shift+H';
 canvasToggle.title = 'Canvas only (' + canvasShortcut + ')';
 canvasToggle.setAttribute('aria-keyshortcuts', (isMac ? 'Meta' : 'Control') + '+Shift+H');
@@ -133,12 +135,14 @@ function refreshStatus() {
   const drawingHint = { pen: 'Draw on the canvas', marker: 'Highlight on the canvas', eraser: 'Drag over drawings to erase',
     shape: 'Drag to draw a ' + shape, note: 'Click the canvas to add a note' }[tool];
   element('board-status').textContent = drawingHint || (selected.size ? selected.size + ' selected' :
-    items.length + (items.length === 1 ? ' reference' : ' references'));
+    items.length ? items.length + (items.length === 1 ? ' reference' : ' references') : '');
   element('selection-actions').hidden = !selected.size;
+  if (!selected.size && selectionMenu.matches(':popover-open')) selectionMenu.hidePopover();
   const single = selected.size === 1 ? selected.values().next().value : null;
   element('open-loop').hidden = !isVideo(single);
   element('add-video-note').hidden = !isVideo(single);
-  element('review-motion').hidden = !selected.size || selected.size > 2 || ![...selected].every(isVideo);
+  element('review-motion').hidden = selected.size !== 2 || ![...selected].every(canReview);
+  element('review-single-motion').hidden = !canReview(single);
   element('edit-shape-style').hidden = !single?.shape;
   const paletteButton = element('extract-palette');
   paletteButton.hidden = single?.type !== 'image';
@@ -147,8 +151,6 @@ function refreshStatus() {
   paletteButton.setAttribute('aria-label', paletteLabel);
   element('compress-video').hidden = !canCompress(single);
   empty.hidden = items.length > 0 || Boolean(drawingHint);
-  element('toolbar-media').classList.toggle('ui-btn--primary', empty.hidden);
-  element('toolbar-media').classList.toggle('ui-btn--outline', !empty.hidden);
 }
 
 function setToolSwatch(picker, color) {
@@ -479,10 +481,11 @@ function renderView() {
   board.style.setProperty('--grid-x', (view.x % gridSize) + 'px');
   board.style.setProperty('--grid-y', (view.y % gridSize) + 'px');
   const zoomButton = element('zoom');
+  const zoomValue = zoomButton.querySelector('span');
   const percent = Math.round(view.scale * 100) + '%';
-  if (zoomButton.textContent !== percent || !zoomButton.hasAttribute('aria-label')) {
-    zoomButton.textContent = percent;
-    zoomButton.setAttribute('aria-label', percent + ' zoom, reset to 100%');
+  if (zoomValue.textContent !== percent || !zoomButton.hasAttribute('aria-label')) {
+    zoomValue.textContent = percent;
+    zoomButton.setAttribute('aria-label', 'View and zoom, ' + percent);
   }
   if (selected.size === 1) positionVideoNote(selected.values().next().value);
   organization.cameraChanged();
@@ -494,6 +497,7 @@ function screenPoint(event) {
 }
 
 function toggleCanvasOnly() {
+  document.querySelector('.status-menu:popover-open')?.hidePopover();
   const canvasOnly = document.body.classList.toggle('canvas-only');
   canvasToggle.setAttribute('aria-pressed', String(canvasOnly));
   canvasToggle.title = canvasToggle.dataset.tip = canvasOnly ? 'Show interface (Esc)' : 'Canvas only (' + canvasShortcut + ')';
@@ -2560,6 +2564,10 @@ function canCompress(item) {
   return Boolean(api.beginCompression && item?.type === 'video' && item.size && !/^https?:/i.test(item.path));
 }
 
+function canReview(item) {
+  return item?.type === 'video' && !item.videoFailed;
+}
+
 function fileSize(bytes) {
   return bytes >= 1024 ** 2 ? (bytes / 1024 ** 2).toFixed(1) + ' MB' : Math.max(1, Math.round(bytes / 1024)) + ' KB';
 }
@@ -2943,7 +2951,7 @@ async function run(action, value) {
       case 'find': boardSearch.open(); break;
       case 'motion-review': {
         const clips = items.filter(item => selected.has(item));
-        if (!clips.length || clips.length > 2 || clips.some(item => item.type !== 'video' || item.videoFailed)) {
+        if (!clips.length || clips.length > 2 || !clips.every(canReview)) {
           toast('Choose one or two local or direct-link video clips.');
           break;
         }
@@ -3022,7 +3030,14 @@ element('text-color').addEventListener('change', event => {
 document.addEventListener('click', event => {
   const button = event.target.closest('button[data-action]');
   if (!button) return;
-  run(button.dataset.action, button.dataset.color || button.dataset.shape || button.dataset.width || button);
+  const action = button.dataset.action;
+  const menu = button.closest('.status-menu:popover-open');
+  if (menu && action !== 'zoom-in' && action !== 'zoom-out') menu.hidePopover();
+  run(action, button.dataset.color || button.dataset.shape || button.dataset.width || button);
+});
+selectionMenu.addEventListener('beforetoggle', event => {
+  if (event.newState === 'open') element('selection-isolation-label').textContent =
+    element('exit-isolation').hidden ? 'Isolate selection' : 'Show all';
 });
 
 const modifierActions = {
@@ -3059,6 +3074,7 @@ document.addEventListener('keydown', event => {
     return;
   }
   if (key === 'escape') {
+    if (document.querySelector('.status-menu:popover-open')) return;
     if (organization.exitIsolation()) {
       event.preventDefault();
       return;

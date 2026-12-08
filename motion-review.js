@@ -7,6 +7,7 @@ function createMotionReview(dialog, formatTime) {
   const play = dialog.querySelector('#review-play');
   const speed = dialog.querySelector('#review-speed');
   const loop = dialog.querySelector('#review-loop');
+  const loopTools = dialog.querySelector('#review-loop-tools');
   const inPoint = dialog.querySelector('#review-in');
   const outPoint = dialog.querySelector('#review-out');
   const range = dialog.querySelector('#review-range');
@@ -33,6 +34,7 @@ function createMotionReview(dialog, formatTime) {
     play.textContent = review.playing ? 'Pause' : 'Play';
     loop.disabled = inPoint.disabled = outPoint.disabled = !available;
     loop.setAttribute('aria-pressed', String(review.loop));
+    loopTools.hidden = !review.loop;
     range.textContent = formatTime(review.start) + ' – ' + formatTime(review.end ?? available);
     frameButtons.forEach(button => {
       button.disabled = !available || review.stepping || review.tracks[0].stream;

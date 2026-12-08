@@ -135,7 +135,7 @@ function createBoardOrganization({ panel, layer, exitButton, view, getItems, get
         changed(before);
         renderLists();
       });
-      assign.disabled = ![...getSelection()].some(item => item.sectionId !== section.id);
+      assign.hidden = ![...getSelection()].some(item => item.sectionId !== section.id);
       const go = button('Go to', () => {
         panel.close();
         exitIsolation();
@@ -175,8 +175,7 @@ function createBoardOrganization({ panel, layer, exitButton, view, getItems, get
       changed(before);
       renderLists();
     })])));
-    panel.querySelector('#section-empty').hidden = Boolean(sections.length);
-    panel.querySelector('#views-empty').hidden = Boolean(savedViews.length);
+    panel.querySelector('#section-empty').hidden = Boolean(getSelection().size);
   }
 
   panel.querySelector('#section-create').addEventListener('submit', event => {
@@ -210,8 +209,7 @@ function createBoardOrganization({ panel, layer, exitButton, view, getItems, get
 
   return {
     open() {
-      panel.querySelector('#section-create button').disabled = !getSelection().size;
-      panel.querySelector('#section-create input').disabled = !getSelection().size;
+      panel.querySelector('#section-create').hidden = !getSelection().size;
       const isolate = panel.querySelector('#organizer-isolate');
       isolate.disabled = !isolation && !getSelection().size;
       isolate.textContent = isolation ? 'Show all' : 'Isolate selection';

@@ -36,13 +36,9 @@
     </div>
   </header>
   <main id="board" class="board" aria-label="Reference canvas" data-tool="select" tabindex="0">
-    <nav class="ui-toolbar ui-popup board-actions toolbar-actions" aria-label="Board files">
-      <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" data-action="open" title="Open board (Ctrl+O)" aria-label="Open board"><i data-icon="folder"></i></button>
-      <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" data-action="save" title="Save board (Ctrl+S)" aria-label="Save board"><i data-icon="save"></i></button>
-      <span class="ui-separator ui-separator--vertical" aria-hidden="true"></span>
-      <button class="ui-btn ui-btn--sm ui-btn--ghost link-button" data-action="link" title="Add a link" aria-label="Add a link"><i data-icon="link"></i><span>Link</span></button>
-      <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" type="button" data-action="board-health" title="Board Health" aria-label="Board Health" aria-haspopup="dialog"><i data-icon="board-health"></i></button>
-      <button id="toolbar-media" class="ui-btn ui-btn--sm ui-btn--outline" data-action="media" title="Add media" aria-label="Add media"><i data-icon="add-media"></i><span>Add media</span></button>
+    <nav class="ui-toolbar ui-popup board-actions" aria-label="Add references">
+      <button class="ui-btn ui-btn--sm ui-btn--ghost" data-action="media"><i data-icon="add-media"></i>Add media</button>
+      <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost link-button" data-action="link" title="Add a link" aria-label="Add a link"><i data-icon="link"></i></button>
     </nav>
     <div id="world"><div id="section-layer"></div></div>
     <button class="ui-btn ui-btn--sm ui-btn--default" id="exit-isolation" type="button" data-action="isolate" title="Show all references (Esc)" hidden>Show all</button>
@@ -50,13 +46,12 @@
       <div class="motion-stack" aria-hidden="true">
         <div class="motion-print left-print"></div><div class="motion-print right-print"></div><div class="motion-print center-print"></div>
       </div>
-      <h1>Collect what moves you.</h1>
-      <p>A reference board for stills, motion, and the notes in between.</p>
+      <h1>Drop media on the canvas</h1>
       <div class="empty-actions">
         <button class="ui-btn ui-btn--sm ui-btn--primary" data-action="media"><i data-icon="add-media"></i>Add media</button>
-        <button class="ui-btn ui-btn--sm ui-btn--outline" data-action="link"><i data-icon="link"></i>Add a link</button>
+        <button class="ui-btn ui-btn--sm ui-btn--ghost" data-action="link"><i data-icon="link"></i>Add a link</button>
       </div>
-      <div class="empty-hint">Drop files anywhere <span></span> <kbd class="ui-kbd" id="paste-key">Ctrl V</kbd> to paste</div>
+      <div class="empty-hint"><kbd class="ui-kbd" id="paste-key">Ctrl V</kbd> Paste files or links</div>
     </div>
     <div id="marquee" hidden></div>
     <canvas id="ink-preview" hidden></canvas>
@@ -146,27 +141,35 @@
     </nav>
   </main>
   <footer class="statusbar">
-    <div id="board-status" role="status">0 references</div>
+    <div id="board-status" role="status"></div>
     <div class="ui-toolbar" id="selection-actions" role="group" aria-label="Selection actions" hidden>
       <button class="ui-btn ui-btn--sm ui-btn--ghost" id="open-loop" data-action="trim" title="Edit video loop" hidden><i data-icon="repeat"></i>Loop</button>
-      <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" id="add-video-note" data-action="video-note-new" title="Add video note" aria-label="Add video note" hidden><i data-icon="video-note"></i></button>
-      <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" id="review-motion" data-action="motion-review" title="Motion Review" aria-label="Motion Review" hidden><i data-icon="motion-review"></i></button>
-      <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" id="edit-shape-style" data-action="shape-edit" title="Edit shape style" aria-label="Edit shape style" hidden><i data-icon="shape-style"></i></button>
-      <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" id="extract-palette" data-action="palette" title="Extract color palette" aria-label="Extract color palette" hidden><i data-icon="palette"></i></button>
-      <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" id="compress-video" data-action="compress" title="Compress video" aria-label="Compress video" hidden><i data-icon="compress"></i></button>
-      <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost icon-button" data-action="duplicate" title="Duplicate (Ctrl+D)" aria-label="Duplicate selection"><i data-icon="copy"></i></button>
-      <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost icon-button" data-action="delete" title="Delete" aria-label="Delete selection"><i data-icon="trash"></i></button>
+      <button class="ui-btn ui-btn--sm ui-btn--ghost" id="review-motion" data-action="motion-review" hidden><i data-icon="motion-review"></i>Motion Review</button>
+      <button class="ui-btn ui-btn--sm ui-btn--ghost" id="edit-shape-style" data-action="shape-edit" hidden><i data-icon="shape-style"></i>Shape style</button>
+      <button class="ui-btn ui-btn--sm ui-btn--ghost" id="extract-palette" data-action="palette" aria-label="Extract color palette" hidden><i data-icon="palette"></i>Palette</button>
+      <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" id="selection-more" popovertarget="selection-menu" title="More selection actions" aria-label="More selection actions"><i data-icon="more"></i></button>
+      <div class="ui-popup status-menu" id="selection-menu" popover data-side="top" role="group" aria-label="More selection actions">
+        <button class="ui-menu-item" id="add-video-note" type="button" data-action="video-note-new" hidden><i data-icon="video-note"></i>Add note at playhead</button>
+        <button class="ui-menu-item" id="review-single-motion" type="button" data-action="motion-review" hidden><i data-icon="motion-review"></i>Motion Review</button>
+        <button class="ui-menu-item" id="compress-video" type="button" data-action="compress" hidden><i data-icon="compress"></i>Compress video</button>
+        <button class="ui-menu-item" type="button" data-action="isolate"><i data-icon="fit"></i><span id="selection-isolation-label">Isolate selection</span></button>
+        <div class="ui-separator" role="separator"></div>
+        <button class="ui-menu-item" type="button" data-action="duplicate"><i data-icon="copy"></i>Duplicate <kbd class="ui-kbd menu-key" id="duplicate-key">Ctrl D</kbd></button>
+        <button class="ui-menu-item ui-menu-item--danger" type="button" data-action="delete"><i data-icon="trash"></i>Delete selection</button>
+      </div>
     </div>
     <div class="status-right" role="group" aria-label="Canvas view">
-      <div class="ui-toolbar status-zoom" role="group" aria-label="Zoom">
-        <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" data-action="zoom-out" title="Zoom out" aria-label="Zoom out"><i data-icon="zoom-out"></i></button>
-        <button class="ui-btn ui-btn--sm ui-btn--ghost" id="zoom" data-action="zoom-reset" title="Reset zoom to 100%">100%</button>
-        <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" data-action="zoom-in" title="Zoom in" aria-label="Zoom in"><i data-icon="zoom-in"></i></button>
-      </div>
       <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" id="find-on-canvas" type="button" data-action="find" aria-label="Find on canvas" aria-haspopup="dialog"><i data-icon="search"></i></button>
       <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" type="button" data-action="organize" title="Sections and saved views" aria-label="Sections and saved views" aria-haspopup="dialog"><i data-icon="organization"></i></button>
-      <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost icon-button" data-action="fit" title="Fit board (F)" aria-label="Fit board"><i data-icon="fit"></i></button>
-      <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost icon-button" data-action="help" title="Keyboard shortcuts" aria-label="Keyboard shortcuts"><i data-icon="help"></i></button>
+      <button class="ui-btn ui-btn--sm ui-btn--ghost" id="zoom" type="button" popovertarget="view-menu" title="View and zoom"><span>100%</span><i data-icon="chevron"></i></button>
+      <div class="ui-popup status-menu" id="view-menu" popover data-side="top" role="group" aria-label="View and zoom">
+        <button class="ui-menu-item" type="button" data-action="fit"><i data-icon="fit"></i>Fit board <kbd class="ui-kbd menu-key">F</kbd></button>
+        <button class="ui-menu-item" type="button" data-action="zoom-reset"><i data-icon="square"></i>Reset to 100%</button>
+        <button class="ui-menu-item" type="button" data-action="zoom-in"><i data-icon="zoom-in"></i>Zoom in</button>
+        <button class="ui-menu-item" type="button" data-action="zoom-out"><i data-icon="zoom-out"></i>Zoom out</button>
+        <div class="ui-separator" role="separator"></div>
+        <button class="ui-menu-item" type="button" data-action="help"><i data-icon="help"></i>Keyboard shortcuts</button>
+      </div>
       <button type="button" class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" id="canvas-only" data-action="canvas-only" aria-label="Canvas only" aria-pressed="false"><i data-icon="hide-interface"></i></button>
     </div>
   </footer>
@@ -178,7 +181,7 @@
         <input class="ui-input ui-input--sm" name="name" placeholder="Section name" aria-label="Section name" maxlength="80" required>
         <button class="ui-btn ui-btn--sm ui-btn--primary" type="submit">Group selection</button>
       </form>
-      <p class="board-tool-hint" id="section-empty">Select references to create a section. Drag its label to move the group.</p>
+      <p class="board-tool-hint" id="section-empty">Select references on the canvas to create a section.</p>
       <ul class="board-tool-list" id="section-list"></ul>
     </section>
     <section>
@@ -187,7 +190,6 @@
         <input class="ui-input ui-input--sm" name="name" placeholder="View name" aria-label="View name" maxlength="80" required>
         <button class="ui-btn ui-btn--sm ui-btn--outline" type="submit">Save current view</button>
       </form>
-      <p class="board-tool-hint" id="views-empty">Save the current position and zoom.</p>
       <ul class="board-tool-list" id="saved-view-list"></ul>
     </section>
     <footer><button class="ui-btn ui-btn--sm ui-btn--outline" id="organizer-isolate" data-action="isolate" type="button">Isolate selection</button></footer>
@@ -201,18 +203,18 @@
     </div>
     <div class="ui-toolbar motion-review-controls" aria-label="Review playback">
       <button class="ui-btn ui-btn--sm ui-btn--primary" id="review-play" type="button">Play</button>
-      <button class="ui-btn ui-btn--sm ui-btn--ghost" type="button" data-frame-step="-1" title="Previous frame of clip A">− Frame</button>
-      <button class="ui-btn ui-btn--sm ui-btn--ghost" type="button" data-frame-step="1" title="Next frame of clip A">+ Frame</button>
+      <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" type="button" data-frame-step="-1" title="Previous frame of clip A" aria-label="Previous frame of clip A"><i data-icon="step-back"></i></button>
+      <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" type="button" data-frame-step="1" title="Next frame of clip A" aria-label="Next frame of clip A"><i data-icon="step-forward"></i></button>
       <label>Speed <select id="review-speed" class="ui-input ui-input--sm">
         <option value=".25">0.25×</option><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="1.5">1.5×</option><option value="2">2×</option>
       </select></label>
+      <button class="ui-btn ui-btn--sm ui-btn--ghost" id="review-loop" type="button" aria-controls="review-loop-tools" aria-pressed="false"><i data-icon="repeat"></i>Loop</button>
     </div>
-    <div class="ui-toolbar motion-review-controls" aria-label="Review loop">
-      <button class="ui-btn ui-btn--sm ui-btn--outline" id="review-loop" type="button" aria-pressed="false">Loop</button>
+    <div class="ui-toolbar motion-review-controls review-loop-tools" id="review-loop-tools" aria-label="Review loop range" hidden>
+      <output class="ui-mono" id="review-range"></output>
       <button class="ui-btn ui-btn--sm ui-btn--ghost" id="review-in" type="button">Set in</button>
       <button class="ui-btn ui-btn--sm ui-btn--ghost" id="review-out" type="button">Set out</button>
       <button class="ui-btn ui-btn--sm ui-btn--ghost" id="review-reset" type="button">Reset range</button>
-      <output class="ui-mono" id="review-range"></output>
     </div>
     <p class="board-tool-hint" id="review-status" role="status"></p>
   </dialog>
