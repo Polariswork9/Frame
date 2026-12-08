@@ -122,9 +122,9 @@
     </nav>
   </main>
   <footer class="statusbar">
-    <div class="status-left"><i data-icon="grid"></i><span class="ui-mono" id="board-status" aria-live="polite">0 references</span></div>
-    <div id="selection-actions" hidden>
-      <button class="ui-btn ui-btn--sm ui-btn--ghost button status-loop" id="open-loop" data-action="trim" title="Edit video loop" hidden><i data-icon="repeat"></i> Loop</button>
+    <div id="board-status" role="status">0 references</div>
+    <div class="ui-toolbar" id="selection-actions" role="group" aria-label="Selection actions" hidden>
+      <button class="ui-btn ui-btn--sm ui-btn--ghost" id="open-loop" data-action="trim" title="Edit video loop" hidden><i data-icon="repeat"></i>Loop</button>
       <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" id="add-video-note" data-action="video-note-new" title="Add video note" aria-label="Add video note" hidden><i data-icon="video-note"></i></button>
       <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" id="edit-shape-style" data-action="shape-edit" title="Edit shape style" aria-label="Edit shape style" hidden><i data-icon="shape-style"></i></button>
       <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" id="extract-palette" data-action="palette" title="Extract color palette" aria-label="Extract color palette" hidden><i data-icon="palette"></i></button>
@@ -132,11 +132,12 @@
       <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost icon-button" data-action="duplicate" title="Duplicate (Ctrl+D)" aria-label="Duplicate selection"><i data-icon="copy"></i></button>
       <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost icon-button" data-action="delete" title="Delete" aria-label="Delete selection"><i data-icon="trash"></i></button>
     </div>
-    <div class="status-right">
-      <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost icon-button" data-action="zoom-out" title="Zoom out" aria-label="Zoom out"><i data-icon="zoom-out"></i></button>
-      <button class="ui-btn ui-btn--sm ui-btn--ghost" id="zoom" data-action="zoom-reset" title="Reset zoom">100%</button>
-      <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost icon-button" data-action="zoom-in" title="Zoom in" aria-label="Zoom in"><i data-icon="zoom-in"></i></button>
-      <span class="divider"></span>
+    <div class="status-right" role="group" aria-label="Canvas view">
+      <div class="ui-toolbar status-zoom" role="group" aria-label="Zoom">
+        <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" data-action="zoom-out" title="Zoom out" aria-label="Zoom out"><i data-icon="zoom-out"></i></button>
+        <button class="ui-btn ui-btn--sm ui-btn--ghost" id="zoom" data-action="zoom-reset" title="Reset zoom to 100%">100%</button>
+        <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" data-action="zoom-in" title="Zoom in" aria-label="Zoom in"><i data-icon="zoom-in"></i></button>
+      </div>
       <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost icon-button" data-action="fit" title="Fit board (F)" aria-label="Fit board"><i data-icon="fit"></i></button>
       <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost icon-button" data-action="help" title="Keyboard shortcuts" aria-label="Keyboard shortcuts"><i data-icon="help"></i></button>
     </div>

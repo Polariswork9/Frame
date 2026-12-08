@@ -1,5 +1,5 @@
 import {
-  createElement, ArrowUpRight, ChevronDown, Circle, CircleHelp, Copy, Eraser, Focus, FolderOpen, Grid2x2,
+  createElement, ArrowUpRight, ChevronDown, Circle, CircleHelp, Copy, Eraser, Focus, FolderOpen,
   Globe, Highlighter, ImagePlus, Link2, Maximize, MessageSquarePlus, Minimize, Minus, Minimize2, Paintbrush, Palette, Pause, Pencil, Pin, PinOff, Play, Plus,
   RectangleHorizontal, Repeat2, RotateCw, Save, Shapes, SkipBack, Trash2, Type, Volume2, VolumeX, X,
   ZoomIn, ZoomOut,
@@ -12,7 +12,7 @@ const controls = {
   palette: Palette, compress: Minimize2, website: Globe,
   'video-note': MessageSquarePlus,
   rectangle: RectangleHorizontal, ellipse: Circle, arrow: ArrowUpRight, folder: FolderOpen,
-  save: Save, link: Link2, plus: Plus, 'add-media': ImagePlus, grid: Grid2x2, fit: Focus,
+  save: Save, link: Link2, plus: Plus, 'add-media': ImagePlus, fit: Focus,
   help: CircleHelp, copy: Copy, trash: Trash2, repeat: Repeat2, play: Play, pause: Pause,
   restart: SkipBack, reload: RotateCw, 'sound-on': Volume2, 'sound-off': VolumeX,
   'zoom-in': ZoomIn, 'zoom-out': ZoomOut,

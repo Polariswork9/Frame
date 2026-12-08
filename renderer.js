@@ -380,7 +380,12 @@ function renderView() {
   board.style.setProperty('--grid', gridSize + 'px');
   board.style.setProperty('--grid-x', (view.x % gridSize) + 'px');
   board.style.setProperty('--grid-y', (view.y % gridSize) + 'px');
-  element('zoom').textContent = Math.round(view.scale * 100) + '%';
+  const zoomButton = element('zoom');
+  const percent = Math.round(view.scale * 100) + '%';
+  if (zoomButton.textContent !== percent || !zoomButton.hasAttribute('aria-label')) {
+    zoomButton.textContent = percent;
+    zoomButton.setAttribute('aria-label', percent + ' zoom, reset to 100%');
+  }
   if (selected.size === 1) positionVideoNote(selected.values().next().value);
 }
 
