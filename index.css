@@ -96,6 +96,8 @@ i[data-icon] { display: inline-grid; place-items: center; flex: none; pointer-ev
   font-size: var(--ui-text-sm);
 }
 .ink-width-field input { font-family: var(--ui-font-mono); text-align: end; user-select: text; }
+/* Center Courier Prime's visible digits beside sans-serif units and Lucide icons. */
+.ink-width-field > input, #zoom > .ui-mono { padding-block-start: .22em; }
 .ink-swatch::before {
   content: ""; width: var(--ui-space-4); aspect-ratio: 1;
   background: var(--swatch); border-radius: var(--ui-radius-full); border: 1px solid var(--ui-border);
