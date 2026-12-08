@@ -200,8 +200,8 @@ i[data-icon] > svg.lucide { display: block; width: var(--frame-icon-size); heigh
   background: var(--ui-surface); border: 1px solid var(--ui-border); box-shadow: none;
   opacity: 0; pointer-events: none; transition: opacity var(--ui-dur-fast) var(--ui-ease);
 }
-.reference:is(:hover, .selected) .media-sound,
-.media-sound:is(:focus-visible, [aria-pressed="true"]) { opacity: 1; pointer-events: auto; }
+.reference:hover .media-sound,
+.media-sound:focus-visible { opacity: 1; pointer-events: auto; }
 .reference .media-sound[aria-pressed="true"] {
   color: var(--ui-primary-text); background: var(--ui-primary-soft);
 }
@@ -211,12 +211,13 @@ i[data-icon] > svg.lucide { display: block; width: var(--frame-icon-size); heigh
   padding: var(--ui-space-1); border: 1px solid transparent; border-radius: var(--ui-radius-box);
   transition: background-color var(--ui-dur-fast) var(--ui-ease), border-color var(--ui-dur-fast) var(--ui-ease);
 }
-.reference:is(:hover, .selected, :focus-within) .video-card-controls:not(.preview-failed) {
-  background: color-mix(in oklab, var(--ui-surface) 94%, transparent); border-color: var(--ui-border);
-}
 .video-card-controls :is(.video-card-button, .video-card-scrub, .video-card-time) { opacity: 0; }
-.reference:is(:hover, .selected, :focus-within) .video-card-controls:not(.preview-failed) :is(.video-card-button, .video-card-scrub, .video-card-time) {
-  opacity: 1; pointer-events: auto;
+:is(.reference:hover .video-card-controls, .video-card-controls:has(:focus-visible)):not(.preview-failed) {
+  background: color-mix(in oklab, var(--ui-surface) 94%, transparent); border-color: var(--ui-border);
+
+  & :is(.video-card-button, .video-card-scrub, .video-card-time) { opacity: 1; }
+  & :is(.video-card-button, .video-card-scrub) { pointer-events: auto; }
+  & .video-note-track::before { opacity: 0; }
 }
 .video-card-button.ui-btn { border-radius: var(--ui-radius-sm); box-shadow: none; }
 .video-card-button.ui-btn:hover { color: var(--ui-primary-text); }
@@ -227,7 +228,7 @@ i[data-icon] > svg.lucide { display: block; width: var(--frame-icon-size); heigh
   position: absolute; inset-inline-end: 0; inset-block-end: calc(100% + var(--ui-space-1));
   padding: calc(var(--ui-space-1) / 2) var(--ui-space-2);
   background: var(--ui-surface); color: var(--ui-fg); border-radius: var(--ui-radius-sm);
-  white-space: nowrap; font: var(--ui-text-xs) var(--ui-font-mono); pointer-events: none !important;
+  white-space: nowrap; font: var(--ui-text-xs) var(--ui-font-mono);
 }
 .video-note-track { position: absolute; inset-inline: calc(var(--ui-u) / 2); inset-block-start: 50%; height: 0; pointer-events: none; }
 .video-note-track::before {
@@ -236,7 +237,6 @@ i[data-icon] > svg.lucide { display: block; width: var(--frame-icon-size); heigh
   background: linear-gradient(to right, var(--ui-primary) var(--video-position, 0%), var(--ui-border-strong) var(--video-position, 0%));
 }
 .video-card-controls[data-has-notes] .video-note-track::before { opacity: 1; }
-.reference:is(:hover, .selected, :focus-within) .video-card-controls:not(.preview-failed) .video-note-track::before { opacity: 0; }
 .video-note-marker {
   position: absolute; top: calc(-2 * var(--ui-space-1)); transform: translate(-50%, -50%);
   min-width: var(--ui-space-4); min-height: var(--ui-space-4); padding: 0;
@@ -296,6 +296,16 @@ i[data-icon] > svg.lucide { display: block; width: var(--frame-icon-size); heigh
 }
 .poster-error .preview-button { background: var(--ui-surface); pointer-events: auto; }
 .reference.selected { outline: calc(1.5px / var(--scale)) solid var(--ui-primary); outline-offset: calc(2px / var(--scale)); }
+body.canvas-only { grid-template-rows: minmax(0, 1fr); }
+.canvas-only :is(.titlebar, .statusbar, .board-actions, .tool-shelf, #loop-panel, #empty) { display: none; }
+.canvas-only .reference :is(.video-overlay, .media-sound, .video-note-popover, .model-actions, .image-palette, .resize-handle) { display: none; }
+.canvas-only .reference :is(.mixed-card button, .audio-controls, .error-panel .preview-button) { visibility: hidden; }
+.canvas-only .reference.selected { outline: none; }
+#show-interface {
+  position: absolute; z-index: 3; inset-block-start: var(--ui-space-3); inset-inline-end: var(--ui-space-3);
+  opacity: 0; transition: opacity var(--ui-dur-fast) var(--ui-ease);
+}
+#show-interface:is(:hover, :focus-visible) { opacity: 1; }
 .note-body { height: 100%; background: var(--ui-primary-soft); color: var(--ui-fg); border-radius: var(--ui-radius-box); padding: .75em; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.35; font-weight: var(--ui-weight-medium); }
 .note-body[contenteditable] { cursor: text; user-select: text; touch-action: auto; outline: none; }
 .note-body[contenteditable]:empty::before { content: attr(data-placeholder); color: var(--ui-fg-muted); }

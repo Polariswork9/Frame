@@ -62,6 +62,8 @@ const setIcon = frameIcons.mount;
 
 document.querySelectorAll('[data-icon]').forEach(icon => setIcon(icon, icon.dataset.icon));
 element('paste-key').textContent = modName + ' V';
+element('canvas-only').title = 'Canvas only (' + modName + '+Shift+H)';
+element('canvas-only').setAttribute('aria-keyshortcuts', (isMac ? 'Meta' : 'Control') + '+Shift+H');
 
 const shortcutRows = [
   ['Select / Hand', 'V or Esc / H'],
@@ -77,6 +79,7 @@ const shortcutRows = [
   ['Move window', 'Right drag'],
   ['Pan canvas', 'Middle drag / Space + drag'],
   ['Zoom / Fit board', 'Scroll / F'],
+  ['Toggle canvas only', modName + ' Shift H'],
   ['Set video range at playhead', 'I / O'],
 ];
 for (const [name, key] of shortcutRows) {
@@ -452,6 +455,16 @@ function renderView() {
 function screenPoint(event) {
   const bounds = board.getBoundingClientRect();
   return { x: event.clientX - bounds.left, y: event.clientY - bounds.top };
+}
+
+function toggleCanvasOnly() {
+  const canvasOnly = document.body.classList.toggle('canvas-only');
+  element('show-interface').hidden = !canvasOnly;
+  if (canvasOnly) {
+    if (tool !== 'select' && tool !== 'hand') setTool('select');
+    setModelOrbit(null);
+  }
+  (canvasOnly ? board : element('canvas-only')).focus({ preventScroll: true });
 }
 
 function startWindowGesture(event) {
@@ -2810,6 +2823,7 @@ async function run(action, value) {
         }
         break;
       case 'fit': fit(); break;
+      case 'canvas-only': toggleCanvasOnly(); break;
       case 'zoom-in': zoom(view.scale * 1.25); break;
       case 'zoom-out': zoom(view.scale / 1.25); break;
       case 'zoom-reset': zoom(1); break;
@@ -2873,7 +2887,7 @@ const modifierActions = {
   l: 'open', n: 'new', o: 'open', s: 'save', w: 'close', f: 'maximize', m: 'minimize', h: 'help', z: 'undo', y: 'redo',
 };
 const keyActions = { v: 'select', h: 'hand', p: 'pen', m: 'marker', e: 'eraser', s: 'shape-tool', t: 'note', f: 'fit', i: 'loop-set-start', o: 'loop-set-end', delete: 'delete', backspace: 'delete', '+': 'zoom-in', '=': 'zoom-in', '-': 'zoom-out', '0': 'zoom-reset' };
-const shiftedActions = { s: 'save-as', z: 'redo' };
+const shiftedActions = { h: 'canvas-only', s: 'save-as', z: 'redo' };
 document.addEventListener('keydown', event => {
   if (document.querySelector('dialog[open]')) return;
   const key = event.key.toLowerCase();
@@ -2896,6 +2910,11 @@ document.addEventListener('keydown', event => {
     return;
   }
   if (key === 'escape') {
+    if (document.body.classList.contains('canvas-only')) {
+      event.preventDefault();
+      run('canvas-only');
+      return;
+    }
     closeLoop();
     setSelection([]);
     setTool('select');
