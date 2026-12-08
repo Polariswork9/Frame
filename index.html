@@ -41,7 +41,15 @@
       <button class="ui-btn ui-btn--sm ui-btn--ghost" data-action="media"><i data-icon="add-media"></i>Add media</button>
       <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost link-button" data-action="link" title="Add a link" aria-label="Add a link"><i data-icon="link"></i></button>
     </nav>
-    <div id="world"><div id="section-layer"></div></div>
+    <div id="world">
+      <div id="section-layer"></div>
+      <div id="selection-frame" hidden aria-hidden="true">
+        <span class="resize-handle resize-nw" data-selection-corner="nw"></span>
+        <span class="resize-handle resize-ne" data-selection-corner="ne"></span>
+        <span class="resize-handle resize-sw" data-selection-corner="sw"></span>
+        <span class="resize-handle resize-se" data-selection-corner="se"></span>
+      </div>
+    </div>
     <button class="ui-btn ui-btn--sm ui-btn--default" id="exit-isolation" type="button" data-action="isolate" title="Show all references (Esc)" hidden>Show all</button>
     <div id="empty">
       <div class="motion-stack" aria-hidden="true">
@@ -157,9 +165,12 @@
         <button class="ui-menu-item" id="compress-video" type="button" data-action="compress" hidden><i data-icon="compress"></i>Compress video</button>
         <button class="ui-menu-item" id="group-selection" type="button" data-action="group" hidden><i data-icon="group"></i>Group <kbd class="ui-kbd menu-key" id="group-key">Ctrl G</kbd></button>
         <button class="ui-menu-item" id="ungroup-selection" type="button" data-action="ungroup" hidden><i data-icon="ungroup"></i>Ungroup <kbd class="ui-kbd menu-key" id="ungroup-key">Ctrl Shift G</kbd></button>
+        <button class="ui-menu-item" type="button" data-action="layer-front"><i data-icon="layer-front"></i>Bring to front <kbd class="ui-kbd menu-key" id="layer-front-key">Ctrl Shift ]</kbd></button>
+        <button class="ui-menu-item" type="button" data-action="layer-back"><i data-icon="layer-back"></i>Send to back <kbd class="ui-kbd menu-key" id="layer-back-key">Ctrl Shift [</kbd></button>
         <button class="ui-menu-item" type="button" data-action="isolate"><i data-icon="fit"></i><span id="selection-isolation-label">Isolate selection</span></button>
         <div class="ui-separator" role="separator"></div>
         <button class="ui-menu-item" id="replace-selection" type="button" data-action="replace-link" hidden><i data-icon="replace-link"></i>Replace with link…</button>
+        <button class="ui-menu-item" id="repeat-selection" type="button" data-action="repeat-action" hidden><i data-icon="repeat"></i><span id="repeat-label">Repeat last edit</span><kbd class="ui-kbd menu-key" id="repeat-key">Ctrl Shift R</kbd></button>
         <button class="ui-menu-item" type="button" data-action="duplicate"><i data-icon="copy"></i>Duplicate <kbd class="ui-kbd menu-key" id="duplicate-key">Ctrl D</kbd></button>
         <button class="ui-menu-item ui-menu-item--danger" type="button" data-action="delete"><i data-icon="trash"></i>Delete selection</button>
       </div>
@@ -290,7 +301,10 @@
     </select></label>
     <p id="palette-status" role="status" hidden></p>
     <div id="palette-swatches"></div>
-    <footer><button class="ui-btn ui-btn--sm ui-btn--ghost" id="palette-refresh" type="button">Extract again</button></footer>
+    <footer>
+      <button class="ui-btn ui-btn--sm ui-btn--danger" id="palette-remove" type="button"><i data-icon="trash"></i>Remove palette</button>
+      <button class="ui-btn ui-btn--sm ui-btn--ghost" id="palette-refresh" type="button">Extract again</button>
+    </footer>
   </dialog>
   <dialog class="ui-dialog" id="compression-dialog" aria-labelledby="compression-title">
     <form id="compression-form">

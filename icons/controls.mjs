@@ -1,6 +1,6 @@
 import {
   createElement, ArrowUpRight, ChevronDown, ChevronUp, Circle, CircleHelp, Clapperboard, Copy, Ellipsis, Eraser, Focus, FolderOpen,
-  Globe, Group, Highlighter, ImagePlus, Link2, Maximize, Minimize, Minus, Minimize2, Paintbrush, Palette, PanelsTopLeft, PanelTopClose, PanelTopOpen, Pause, Pencil, Pin, PinOff, Play, Plus,
+  BringToFront, Globe, Group, Highlighter, ImagePlus, Link2, Maximize, Minimize, Minus, Minimize2, Paintbrush, Palette, PanelsTopLeft, PanelTopClose, PanelTopOpen, Pause, Pencil, Pin, PinOff, Play, Plus, SendToBack,
   RectangleHorizontal, Repeat2, Replace, RotateCw, Save, Search, Shapes, ShieldCheck, SkipBack, Trash2, Type, Volume2, VolumeX, X,
   StepBack, StepForward, StickyNote, Ungroup, ZoomIn, ZoomOut,
 } from 'lucide';
@@ -19,6 +19,7 @@ const controls = {
   'hide-interface': PanelTopClose, 'show-interface': PanelTopOpen,
   search: Search, up: ChevronUp,
   organization: PanelsTopLeft, group: Group, ungroup: Ungroup,
+  'layer-front': BringToFront, 'layer-back': SendToBack,
   'motion-review': Clapperboard,
   'board-health': ShieldCheck,
   more: Ellipsis, 'step-back': StepBack, 'step-forward': StepForward,

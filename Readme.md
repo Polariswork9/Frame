@@ -8,15 +8,17 @@ Frame là bảng tham chiếu đa phương tiện cho Windows, chạy trên Rust
 - Dán link Pinterest hoặc kéo Pin công khai từ trình duyệt để thêm ảnh và video được Pinterest cung cấp cho xem trước. Menu chuột phải có **Open Pin on Pinterest** để mở nguồn.
 - Dán link bài đăng X hoặc kéo link từ trình duyệt. Với bài công khai có video, Frame tự tạo thẻ video và giữ link nguồn trong menu **Open on X**.
 - Dán URL trang HTTPS để mở thẻ website. Auto detect giữ các trang có video nhúng dưới dạng website và nhận riêng URL video trực tiếp hoặc từ nền tảng hỗ trợ. Rê chuột lên thẻ để cuộn và bấm trong trang, hoặc bấm icon **Open link in browser** ở góc phải để mở trong trình duyệt. Kéo mép ngoài thẻ để di chuyển, giữ **Ctrl** khi cuộn để zoom canvas.
-- Chọn một thẻ rồi mở **More selection actions → Replace with link…** để thay nội dung bằng link khác. Frame giữ vùng đặt thẻ, thứ tự lớp, Group và Section. Khi thay video, có thể chọn giữ ghi chú ở các mốc giây và giữ cài đặt loop theo tỷ lệ timeline.
+- Chọn một thẻ rồi mở **More selection actions → Replace with link…** để thay nội dung bằng link khác. Frame giữ vùng đặt thẻ, thứ tự lớp, Group và Section. Khi thay video, có thể chọn giữ ghi chú ở các mốc giây và giữ cài đặt loop theo tỷ lệ timeline. **Ctrl+Shift+R** lặp thao tác đã lưu gần nhất trong phiên làm việc, gồm thay link, đổi màu note và chỉnh style Shape. Khi lặp thay link, Frame dùng link và các tùy chọn giữ ghi chú, loop từ lần trước trên thẻ mới chọn.
 - Xem ảnh, GIF, APNG, WebP động và video trực tiếp. Thẻ media có góc bo nhẹ. TIFF và PSD có thể tạo ảnh xem trước.
+- Mở **Palette** ở vùng thao tác của ảnh hoặc nút **Palette options** trên dải màu. Bấm **Remove palette** để xóa dải màu, hoặc **Extract again** để trích lại. Có thể hoàn tác bằng **Ctrl+Z**.
 - Chọn ảnh rồi dùng **Palette**. Frame lấy cả màu chủ đạo lẫn màu nhấn và lưu bộ màu cùng board. Bấm một màu để sao chép mã hex hoặc mở **Use palette colors** để dùng với công cụ vẽ. Bấm **Extract again** trong bảng màu để tính lại palette đã lưu. Với ảnh online, máy chủ cần cho phép trình duyệt đọc pixel.
 - Phát âm thanh ngay trên thẻ. Với mô hình glTF, GLB, OBJ, STL, PLY, FBX, 3MF hoặc USDZ tương thích, bấm **Orbit**, kéo để xoay và cuộn hoặc dùng nút zoom để phóng to mô hình. Bấm **Done** để quay về canvas.
 - Audio và video mặc định tắt tiếng. Video chạy khi rê chuột lên thẻ hoặc chọn riêng một video. Nút loa bật hoặc tắt âm thanh của từng thẻ.
 - PDF, bảng tính, phông chữ, lưu trữ, ảnh HEIC và Camera RAW hiện dưới dạng thẻ tệp. Thẻ văn bản, Markdown, CSV và mã nguồn có đoạn xem trước ngắn. **Open file** mở tệp trong ứng dụng mặc định.
 - Kéo từ vùng trống để quét chọn. Giữ **Shift** để chọn thêm. **Ctrl+D** nhân bản vùng chọn. **Ctrl+Z** hoàn tác, **Ctrl+Shift+Z** làm lại.
+- Kéo góc khung chọn chung để scale nhiều thẻ cùng tỷ lệ quanh góc đối diện. Dùng **Ctrl+Shift+]** để đưa vùng chọn lên trên cùng hoặc **Ctrl+Shift+[** để đưa xuống dưới cùng. Chọn thẻ giữ nguyên thứ tự lớp.
 - Khi kéo thẻ, cụm thẻ hoặc Section đến gần thẻ khác, Frame hít theo mép hoặc tâm và hiện đường căn. Giữ **Alt** trong lúc kéo để di chuyển tự do.
-- Note đổi màu nền khi được chọn. Kéo một cạnh để chỉnh riêng chiều rộng hoặc chiều cao của khung chữ, hoặc kéo góc để thu phóng cả note theo tỷ lệ.
+- Note đổi màu nền khi được chọn. Nhấp đúp vào note rồi kéo qua chữ để thấy vùng ký tự được bôi xanh. Kéo một cạnh để chỉnh riêng chiều rộng hoặc chiều cao của khung chữ, hoặc kéo góc để thu phóng cả note theo tỷ lệ.
 - Nhấn **Ctrl+F** để tìm tên thẻ, tên file, URL, ghi chú và mốc video, có hoặc không dấu. Dùng **↑ / ↓** để duyệt và **Enter** để nhảy tới kết quả. Kết quả ghi chú video tạm dừng clip ở timestamp tương ứng.
 - Dùng **Ctrl+G** để gom vùng chọn thành một nhóm và **Ctrl+Shift+G** để tách. **Ctrl+click** chọn riêng một thẻ trong nhóm.
 - Nhấn **Shift+S** rồi kéo một vùng trên canvas để tạo **Section**. Nhấp đúp tên để đổi tên, kéo nhãn để di chuyển cả vùng hoặc kéo cạnh để chỉnh kích thước. Kéo thẻ vào hoặc ra khỏi vùng để cập nhật thành viên. Mở **Organize board** để đi tới Section hoặc lưu góc nhìn trong **Saved views**. Dùng **Ctrl+Shift+I** để chỉ hiện vùng chọn và **Esc** để thoát.
@@ -46,6 +48,6 @@ npm run package
 
 Bản portable nằm trong thư mục `out/frame-<version>/`. Mở trực tiếp `Frame.exe` trên máy có WebView2 Runtime. Bản Electron cũ vẫn có thể chạy bằng `npm run start:electron`.
 
-Từ Frame 2.7, dùng **Check for updates…** trong menu tên board để tải bản portable ổn định từ [GitHub Releases](https://github.com/youngmin2k/Frame/releases). Frame dùng GitHub CLI đã đăng nhập nếu có. Với repo riêng tư, bạn cũng có thể nhập token GitHub có quyền **Contents: Read-only** trên repo Frame. Khi cài, Frame xác minh SHA-256, thay `Frame.exe` trong thư mục hiện tại rồi mở lại board đã lưu.
+Từ Frame 2.7, dùng **Check for updates…** trong menu tên board để tải bản portable ổn định từ [GitHub Releases](https://github.com/youngmin2k/Frame/releases). Repo Frame công khai và cập nhật không cần đăng nhập GitHub hay nhập token. Khi cài, Frame xác minh SHA-256, thay `Frame.exe` trong thư mục hiện tại rồi mở lại board đã lưu.
 
 Frame phát triển từ [AnimRef](https://github.com/lettucegoblin/AnimRef) của lettucegoblin theo [giấy phép MIT](LICENSE).

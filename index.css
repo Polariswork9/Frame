@@ -297,7 +297,7 @@ i[data-icon] > svg.lucide { display: block; width: var(--frame-icon-size); heigh
 .mixed-card button { justify-self: start; }
 .mixed-card pre { white-space: pre-wrap; overflow-wrap: anywhere; overflow: hidden; color: var(--ui-fg-muted); font: var(--ui-text-xs)/1.4 var(--ui-font-mono); margin: 0; }
 #palette-swatches { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--ui-space-2); margin-top: var(--ui-space-3); }
-#palette-dialog footer { display: flex; justify-content: flex-end; margin-top: var(--ui-space-2); }
+#palette-dialog footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: var(--ui-space-2); margin-top: var(--ui-space-3); }
 .palette-swatch { display: grid; gap: var(--ui-space-2); height: auto; padding: var(--ui-space-2); }
 .palette-swatch span { height: var(--ui-h-md); background: var(--swatch); border-radius: var(--ui-radius-sm); border: 1px solid var(--ui-border); }
 .image-palette {
@@ -324,7 +324,14 @@ i[data-icon] > svg.lucide { display: block; width: var(--frame-icon-size); heigh
 }
 .poster-error .preview-button { background: var(--ui-surface); pointer-events: auto; }
 .reference.selected { outline: calc(1.5px / var(--scale)) solid var(--ui-primary); outline-offset: calc(2px / var(--scale)); }
-.reference.search-target { z-index: 2147483647 !important; }
+.reference.search-target { outline-width: calc(2.5px / var(--scale)); }
+#selection-frame {
+  position: absolute; z-index: 2147483647; pointer-events: none;
+  outline: calc(1px / var(--scale)) solid var(--ui-primary);
+  outline-offset: calc(2px / var(--scale)); border-radius: var(--ui-radius-sm);
+}
+.board[data-tool="select"]:not(.space) #selection-frame .resize-handle { display: block; pointer-events: auto; }
+.canvas-only #selection-frame { display: none; }
 body.canvas-only { grid-template-rows: minmax(0, 1fr); }
 .canvas-only :is(.titlebar, .board-actions, .tool-shelf, #loop-panel, #empty),
 .canvas-only .statusbar > :not(.status-right),
@@ -342,6 +349,7 @@ body.canvas-only { grid-template-rows: minmax(0, 1fr); }
 .note-body { --note-background: var(--note-fill, var(--ui-primary-soft)); height: 100%; background: var(--note-background); color: var(--ui-fg); border-radius: inherit; padding: .75em; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.35; font-weight: var(--ui-weight-medium); }
 .reference.selected:not(.editing) > .note-body:not([data-fill-preview]) { background: color-mix(in oklab, var(--note-background), var(--ui-primary) 22%); }
 .note-body[contenteditable] { cursor: text; user-select: text; touch-action: auto; outline: none; }
+.note-body[contenteditable]::selection { background: light-dark(var(--ui-info), var(--ui-info-text)); color: var(--ui-bg); }
 .note-body[contenteditable]:empty::before { content: attr(data-placeholder); color: var(--ui-fg-muted); }
 .resize-handle { display: none; position: absolute; width: calc(12px / var(--scale)); height: calc(12px / var(--scale)); }
 .reference:where(.selected.single:not(.editing)) .resize-handle { display: block; }
