@@ -15,6 +15,7 @@ const videoDialog = element('video-preview');
 const videoSurface = element('video-preview-surface');
 const shelf = element('tool-shelf');
 const shelfTools = element('shelf-tools');
+const canvasToggle = element('canvas-only');
 const loopPanel = element('loop-panel');
 const slider = element('loop-slider');
 const isMac = navigator.platform.startsWith('Mac');
@@ -62,8 +63,9 @@ const setIcon = frameIcons.mount;
 
 document.querySelectorAll('[data-icon]').forEach(icon => setIcon(icon, icon.dataset.icon));
 element('paste-key').textContent = modName + ' V';
-element('canvas-only').title = 'Canvas only (' + modName + '+Shift+H)';
-element('canvas-only').setAttribute('aria-keyshortcuts', (isMac ? 'Meta' : 'Control') + '+Shift+H');
+const canvasShortcut = modName + '+Shift+H';
+canvasToggle.title = 'Canvas only (' + canvasShortcut + ')';
+canvasToggle.setAttribute('aria-keyshortcuts', (isMac ? 'Meta' : 'Control') + '+Shift+H');
 
 const shortcutRows = [
   ['Select / Hand', 'V or Esc / H'],
@@ -459,12 +461,14 @@ function screenPoint(event) {
 
 function toggleCanvasOnly() {
   const canvasOnly = document.body.classList.toggle('canvas-only');
-  element('show-interface').hidden = !canvasOnly;
+  canvasToggle.setAttribute('aria-pressed', String(canvasOnly));
+  canvasToggle.title = canvasToggle.dataset.tip = canvasOnly ? 'Show interface (Esc)' : 'Canvas only (' + canvasShortcut + ')';
+  setIcon(canvasToggle.querySelector('i'), canvasOnly ? 'show-interface' : 'hide-interface');
   if (canvasOnly) {
     if (tool !== 'select' && tool !== 'hand') setTool('select');
     setModelOrbit(null);
   }
-  (canvasOnly ? board : element('canvas-only')).focus({ preventScroll: true });
+  if (document.activeElement !== canvasToggle) board.focus({ preventScroll: true });
 }
 
 function startWindowGesture(event) {
