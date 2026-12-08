@@ -61,7 +61,7 @@ const noteColors = {};
 const notePickers = { textColor: element('text-color'), noteFill: element('note-fill') };
 const defaultNoteColors = Object.fromEntries(Object.entries(notePickers).map(([field, picker]) => [field, picker.value]));
 const colorPicker = createFrameColorPicker(element('color-dialog'),
-  color => api.copyColor ? api.copyColor(color) : navigator.clipboard.writeText(color));
+  color => api.copyColor ? api.copyColor(color) : navigator.clipboard.writeText(color), api.pickScreenColor);
 let noteColorPreview;
 let gesture;
 const dragReleases = new WeakSet();
@@ -438,7 +438,8 @@ function setTool(next) {
   board.dataset.tool = tool;
   const inkButton = element('ink-tool');
   const label = { pen: 'Pen', marker: 'Marker', eraser: 'Eraser' }[inkTool];
-  inkButton.querySelector('span').textContent = label;
+  inkButton.querySelector('.ui-tabbar-label > span').textContent = label;
+  inkButton.setAttribute('aria-label', label);
   inkButton.dataset.tip = inkButton.title = label + ' (' + label[0] + ')';
   setIcon(inkButton.querySelector('i'), inkTool);
   refreshInkOptions();
@@ -625,10 +626,13 @@ shelf.addEventListener('keydown', event => {
   if (delta) placeShelf({ x: x + delta[0], y: y + delta[1] });
   else placeShelf(null);
 });
-new ResizeObserver(() => {
+const shelfSizeObserver = new ResizeObserver(() => {
   if (shelfPosition) placeShelf(shelfPosition);
   else placeShelfOptions();
-}).observe(board);
+});
+shelfSizeObserver.observe(board);
+shelfSizeObserver.observe(shelfTools);
+for (const options of shelf.querySelectorAll('.tool-options')) shelfSizeObserver.observe(options);
 
 const shelfButtons = [...shelfTools.querySelectorAll('button')];
 function updateShelfTabStop(current) {
@@ -3023,6 +3027,7 @@ function renderVideoNotes(item) {
     else {
       const icon = document.createElement('i');
       setIcon(icon, 'timeline-note');
+      icon.firstElementChild.classList.add('ui-icon--sm');
       marker.append(icon);
     }
     marker.addEventListener('click', () => openVideoNotes(item, group.notes));
@@ -3083,17 +3088,6 @@ function openVideoNoteMenu(item, notes, marker, event) {
   videoNoteMenu.firstElementChild.focus({ preventScroll: true });
 }
 
-videoNoteMenu.addEventListener('keydown', event => {
-  event.stopPropagation();
-  if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
-  event.preventDefault();
-  const options = [...videoNoteMenu.children];
-  const index = options.indexOf(document.activeElement);
-  const step = event.key === 'ArrowUp' ? -1 : 1;
-  const next = event.key === 'Home' ? 0 : event.key === 'End' ? options.length - 1 :
-    (index + step + options.length) % options.length;
-  options[next]?.focus({ preventScroll: true });
-});
 videoNoteMenu.addEventListener('toggle', () => {
   if (!videoNoteMenu.matches(':popover-open')) videoNoteMenu.replaceChildren();
 });
@@ -4390,6 +4384,27 @@ selectionMenu.addEventListener('beforetoggle', event => {
   if (event.newState === 'open') element('selection-isolation-label').textContent =
     element('exit-isolation').hidden ? 'Isolate selection' : 'Show all';
 });
+for (const menu of document.querySelectorAll('.status-menu')) {
+  const entries = () => [...menu.querySelectorAll('button:not([hidden], :disabled)')];
+  const trigger = document.querySelector(`button[popovertarget="${menu.id}"]`);
+  menu.addEventListener('toggle', () => {
+    const open = menu.matches(':popover-open');
+    trigger?.toggleAttribute('data-open', open);
+    if (open && trigger) entries()[0]?.focus();
+  });
+  menu.addEventListener('keydown', event => {
+    if (event.key === 'Escape') return;
+    event.stopPropagation();
+    if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    const options = entries();
+    const index = options.indexOf(document.activeElement);
+    const step = event.key === 'ArrowUp' ? -1 : 1;
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? options.length - 1 :
+      (index + step + options.length) % options.length;
+    options[next]?.focus();
+  });
+}
 
 const modifierActions = {
   a: 'select-all', c: 'copy', d: 'duplicate', g: 'group', v: 'paste',
@@ -4534,15 +4549,15 @@ document.addEventListener('drop', event => {
 function refreshWindow({ pinned, maximized }) {
   const pin = element('pin');
   pin.setAttribute('aria-pressed', String(pinned));
-  setIcon(pin.querySelector('i'), pinned ? 'pin-active' : 'pin');
+  pin.querySelector('svg').classList.toggle('ui-icon--solid', pinned);
   const maximize = element('maximize');
-  maximize.title = maximized ? 'Restore' : 'Maximize';
+  maximize.dataset.tip = maximize.title = maximized ? 'Restore' : 'Maximize';
   maximize.setAttribute('aria-label', maximize.title);
   setIcon(maximize.querySelector('i'), maximized ? 'restore' : 'square');
 }
 for (const button of document.querySelectorAll('button[title]')) {
   button.dataset.tip = button.title;
-  if (button.closest('.titlebar, .toolbar')) button.dataset.tipSide = 'bottom';
+  if (button.closest('.titlebar, .board-actions')) button.dataset.tipSide = 'bottom';
 }
 api.onWindowState(refreshWindow);
 api.onCommand(run);

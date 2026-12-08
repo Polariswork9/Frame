@@ -1,6 +1,6 @@
 [package]
 name = "frame"
-version = "2.9.5"
+version = "2.9.6"
 description = "Desktop reference board for mixed media"
 edition = "2024"
 
@@ -34,7 +34,7 @@ clipboard-win = "5"
 semver = "1"
 webview2-com = "0.39"
 windows-core = "0.62"
-windows-sys = { version = "0.61", features = ["Win32_UI_Shell"] }
+windows-sys = { version = "0.61", features = ["Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 winreg = "0.56"
 
 [features]

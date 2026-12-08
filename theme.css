@@ -1,8 +1,8 @@
 :root[data-ui-theme="sui2-bc2eb32-gn-ps-r12-d105-s175-ml-fd"] {
-  --ui-brand-l: 0.881;
-  --ui-chroma: 0.2;
-  --ui-hue: 122;
-  --ui-grey-hue: 70;
+  --ui-brand-l: 0.8804;
+  --ui-chroma: 0.2002;
+  --ui-hue: 122.1;
+  --ui-grey-hue: 122.1;
   --ui-tint: 0;
   --ui-shade: 0.7;
   --ui-radius: 12px;
@@ -11,5 +11,4 @@
   --ui-page-max: 1120px;
   --ui-font-sans: var(--ui-font-dm-sans);
   --ui-font-mono: var(--ui-font-courier-prime);
-  color-scheme: dark;
 }

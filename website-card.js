@@ -25,6 +25,7 @@ function createWebsiteCards({ api, setIcon, canInteract, isPinterestLink, isXPos
     item.websitePreview = preview;
     const icon = document.createElement('i');
     setIcon(icon, 'website');
+    icon.firstElementChild.classList.add('ui-icon--lg');
     preview.append(icon);
     if (item.thumbnail) {
       const thumbnail = document.createElement('img');

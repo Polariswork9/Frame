@@ -3,6 +3,8 @@
 mod board_bundle;
 #[cfg(windows)]
 mod document_association;
+#[cfg(windows)]
+mod eyedropper;
 mod model_assets;
 mod pinterest;
 mod recovery;
@@ -929,6 +931,16 @@ async fn frame_request(
             }
             let mut clipboard = arboard::Clipboard::new().map_err(err)?;
             clipboard.set_text(color).map_err(err)?;
+            Ok(Value::Null)
+        }
+        #[cfg(windows)]
+        "pick-screen-color" => {
+            let id = Uuid::parse_str(input(&payload, "id")).map_err(err)?;
+            Ok(json!(eyedropper::pick(id).await?))
+        }
+        #[cfg(windows)]
+        "cancel-screen-color" => {
+            eyedropper::cancel(Uuid::parse_str(input(&payload, "id")).map_err(err)?);
             Ok(Value::Null)
         }
         "paste" => paste(app, state).await,

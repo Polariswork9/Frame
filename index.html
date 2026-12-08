@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-ui-style="simple" data-ui-theme="sui2-bc2eb32-gn-ps-r12-d105-s175-ml-fd">
+<html lang="en" data-ui-style="simple" data-ui-theme="sui2-bc2eb32-gn-ps-r12-d105-s175-ml-fd" data-color-scheme="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -134,12 +134,12 @@
         </div>
       </div>
     </div>
-    <nav id="tool-shelf" class="ui-toolbar ui-popup tool-shelf" aria-label="Canvas tools" tabindex="0" aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown Home">
-      <div id="shelf-tools" class="ui-toolbar shelf-tools" role="toolbar" aria-label="Drawing and editing tools">
-        <button id="ink-tool" type="button" class="ui-btn ui-btn--ghost tool" data-action="ink-tool" title="Pen (P)" aria-pressed="false" aria-controls="ink-options"><i data-icon="pen"></i><span>Pen</span></button>
-        <button id="shape-tool" type="button" class="ui-btn ui-btn--ghost tool" data-action="shape-tool" title="Shape (S)" aria-pressed="false" aria-controls="shape-options"><i data-icon="shape"></i><span>Shape</span></button>
-        <button id="text-tool" type="button" class="ui-btn ui-btn--ghost tool" data-action="note" title="Text note (T)" aria-pressed="false" aria-controls="text-options"><i data-icon="note"></i><span>Text</span></button>
-        <button id="section-tool" type="button" class="ui-btn ui-btn--ghost tool" data-action="section-tool" title="Section (Shift S)" aria-pressed="false"><i data-icon="section"></i><span>Section</span></button>
+    <nav id="tool-shelf" class="tool-shelf" aria-label="Canvas tools" tabindex="0" aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown Home">
+      <div id="shelf-tools" class="ui-tabbar ui-tabbar--floating shelf-tools" role="toolbar" aria-label="Drawing and editing tools">
+        <button id="ink-tool" type="button" class="ui-tabbar-item" data-action="ink-tool" title="Pen (P)" aria-label="Pen" aria-pressed="false" aria-controls="ink-options"><i data-icon="pen"></i><span class="ui-tabbar-label" aria-hidden="true"><span>Pen</span></span></button>
+        <button id="shape-tool" type="button" class="ui-tabbar-item" data-action="shape-tool" title="Shape (S)" aria-label="Shape" aria-pressed="false" aria-controls="shape-options"><i data-icon="shape"></i><span class="ui-tabbar-label" aria-hidden="true"><span>Shape</span></span></button>
+        <button id="text-tool" type="button" class="ui-tabbar-item" data-action="note" title="Text note (T)" aria-label="Text" aria-pressed="false" aria-controls="text-options"><i data-icon="note"></i><span class="ui-tabbar-label" aria-hidden="true"><span>Text</span></span></button>
+        <button id="section-tool" type="button" class="ui-tabbar-item" data-action="section-tool" title="Section (Shift S)" aria-label="Section" aria-pressed="false"><i data-icon="section"></i><span class="ui-tabbar-label" aria-hidden="true"><span>Section</span></span></button>
       </div>
       <div id="ink-options" class="ui-toolbar ui-popup tool-options" role="group" aria-label="Drawing options" hidden>
         <div id="ink-modes" class="tool-options-group" role="group" aria-label="Drawing tool">
@@ -200,7 +200,7 @@
     <div class="status-right" role="group" aria-label="Canvas view">
       <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" id="find-on-canvas" type="button" data-action="find" aria-label="Find on canvas" aria-haspopup="dialog"><i data-icon="search"></i></button>
       <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" type="button" data-action="organize" title="Sections and saved views" aria-label="Sections and saved views" aria-haspopup="dialog"><i data-icon="organization"></i></button>
-      <button class="ui-btn ui-btn--sm ui-btn--ghost" id="zoom" type="button" popovertarget="view-menu" title="View and zoom"><span>100%</span><i data-icon="chevron"></i></button>
+      <button class="ui-btn ui-btn--sm ui-btn--ghost" id="zoom" type="button" popovertarget="view-menu" title="View and zoom"><span class="ui-mono">100%</span><i data-icon="chevron"></i></button>
       <div class="ui-popup status-menu" id="view-menu" popover data-side="top" role="group" aria-label="View and zoom">
         <button class="ui-menu-item" type="button" data-action="fit"><i data-icon="fit"></i>Fit board <kbd class="ui-kbd menu-key">F</kbd></button>
         <button class="ui-menu-item" type="button" data-action="zoom-reset"><i data-icon="square"></i>Reset to 100%</button>

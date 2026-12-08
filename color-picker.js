@@ -1,6 +1,6 @@
 'use strict';
 
-function createFrameColorPicker(dialog, copyColor) {
+function createFrameColorPicker(dialog, copyColor, pickScreenColor) {
   const form = dialog.querySelector('form');
   const title = dialog.querySelector('h2');
   const area = dialog.querySelector('#picker-area');
@@ -10,7 +10,7 @@ function createFrameColorPicker(dialog, copyColor) {
   const applyButton = dialog.querySelector('#picker-apply');
   const eyedropper = dialog.querySelector('#picker-eyedropper');
   const sampleStatus = dialog.querySelector('#picker-sample-status');
-  eyedropper.hidden = typeof window.EyeDropper !== 'function';
+  eyedropper.hidden = !pickScreenColor && typeof window.EyeDropper !== 'function';
   let session;
   let sampling;
   let color;
@@ -111,11 +111,18 @@ function createFrameColorPicker(dialog, copyColor) {
     const current = session;
     sampling = new AbortController();
     eyedropper.disabled = true;
-    sampleStatus.hidden = true;
+    reportSample('Click a color on screen. Press Esc to cancel.');
+    document.body.classList.add('screen-sampling');
     try {
-      const result = await new window.EyeDropper().open({ signal: sampling.signal });
+      const signal = sampling.signal;
+      const value = pickScreenColor ? await pickScreenColor(signal) : (await new window.EyeDropper().open({ signal })).sRGBHex;
       if (session !== current) return;
-      const picked = result.sRGBHex.toUpperCase();
+      if (!value || signal.aborted) {
+        sampleStatus.hidden = true;
+        place();
+        return;
+      }
+      const picked = value.toUpperCase();
       hex.value = picked;
       updateFromHex();
       hex.focus({ preventScroll: true });
@@ -127,9 +134,11 @@ function createFrameColorPicker(dialog, copyColor) {
       }
     } catch (error) {
       if (session === current && error.name !== 'AbortError') reportSample('Could not pick a screen color.', true);
+      else if (session === current) { sampleStatus.hidden = true; place(); }
     } finally {
       sampling = null;
       eyedropper.disabled = false;
+      document.body.classList.remove('screen-sampling');
     }
   });
 
@@ -161,7 +170,8 @@ function createFrameColorPicker(dialog, copyColor) {
   dialog.querySelector('#picker-cancel').addEventListener('click', () => finish(false));
   dialog.addEventListener('cancel', event => {
     event.preventDefault();
-    finish(false);
+    if (sampling) sampling.abort();
+    else finish(false);
   });
   dialog.addEventListener('close', () => { if (!dialog.open) finish(false); });
 

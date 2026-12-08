@@ -115,6 +115,17 @@
     localAsset: path => core.convertFileSrc(path),
     copy: elements => request('copy', { elements }),
     copyColor: color => request('copy-color', { color }),
+    pickScreenColor: async signal => {
+      const id = crypto.randomUUID();
+      const cancel = () => request('cancel-screen-color', { id }).catch(() => {});
+      if (signal.aborted) return null;
+      signal.addEventListener('abort', cancel, { once: true });
+      try {
+        return await request('pick-screen-color', { id });
+      } finally {
+        signal.removeEventListener('abort', cancel);
+      }
+    },
     paste: () => call('paste'),
     menu: (kind, options) => request('menu', { kind, options }),
     onWindowState: callback => event.listen('frame-window-state', ({ payload }) => callback(payload)),

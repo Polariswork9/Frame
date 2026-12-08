@@ -1,6 +1,6 @@
 import {
   createElement, AlignCenter, AlignLeft, AlignRight, ArrowUpRight, Bold, Camera, ChevronDown, ChevronUp, Circle, CircleHelp, Clapperboard, Copy, Diamond, Download, Ellipsis, Eraser, Focus, FolderOpen,
-  BringToFront, Globe, Group, Highlighter, ImagePlus, Link2, Maximize, MessageSquarePlus, Minimize, Minus, Minimize2, Paintbrush, Palette, PanelsTopLeft, PanelTopClose, PanelTopOpen, Pause, Pencil, Pin, PinOff, Pipette, Play, Plus, SendToBack,
+  BringToFront, Globe, Group, Highlighter, ImagePlus, Link2, Maximize, MessageSquarePlus, Minimize, Minus, Minimize2, Paintbrush, Palette, PanelsTopLeft, PanelTopClose, PanelTopOpen, Pause, Pencil, Pin, Pipette, Play, Plus, SendToBack,
   RectangleHorizontal, Repeat2, Replace, RotateCw, Save, Search, Shapes, ShieldCheck, SkipBack, Trash2, Type, Volume2, VolumeX, X,
   SquareLetterS, StepBack, StepForward, Triangle, Ungroup, ZoomIn, ZoomOut,
 } from 'lucide';
@@ -11,7 +11,7 @@ const timelineMarker = [['path', {
 }]];
 
 const controls = {
-  chevron: ChevronDown, pin: PinOff, 'pin-active': Pin, minus: Minus, square: Maximize,
+  chevron: ChevronDown, pin: Pin, minus: Minus, square: Maximize,
   restore: Minimize, close: X, pen: Pencil, marker: Highlighter, eraser: Eraser, note: Type, shape: Shapes,
   'shape-style': Paintbrush,
   palette: Palette, eyedropper: Pipette, compress: Minimize2, website: Globe, 'open-link': ArrowUpRight, 'replace-link': Replace,
@@ -35,5 +35,5 @@ const controls = {
 export function mount(target, name) {
   if (target.dataset.icon === name && target.firstElementChild) return;
   target.dataset.icon = name;
-  target.replaceChildren(createElement(controls[name], { class: 'lucide', 'aria-hidden': 'true' }));
+  target.replaceChildren(createElement(controls[name], { class: 'ui-icon', 'aria-hidden': 'true' }));
 }
