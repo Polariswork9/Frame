@@ -549,16 +549,26 @@ dd { margin: 0; text-align: end; }
   padding: 0; margin: 0; list-style: none; overflow-y: auto; overscroll-behavior: contain;
 }
 .search-result.ui-menu-item {
-  display: grid; grid-template-columns: minmax(0, 1fr) auto;
-  gap: 0 var(--ui-space-2); padding: var(--ui-space-2) var(--ui-space-3); height: auto;
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-rows: auto auto;
+  align-items: center; align-content: center;
+  gap: 0 var(--ui-space-2); padding: var(--ui-space-1) var(--ui-space-2); height: auto;
   cursor: pointer;
 }
 .search-result[aria-selected="true"] { background: var(--ui-ink-soft); box-shadow: inset 0 0 0 1px var(--ui-border-hover); }
+.search-result-preview {
+  grid-row: 1 / 3; display: grid; place-items: center; overflow: hidden;
+  width: calc(var(--ui-u) * 3.25); height: calc(var(--ui-u) * 2.25);
+  background: var(--ui-bg); color: var(--ui-fg-muted); border-radius: var(--ui-radius-sm);
+}
+.search-result-preview :is(img, canvas) { width: 100%; height: 100%; object-fit: contain; }
 .search-result-title { font-weight: var(--ui-weight-medium); --ui-icon-weight: var(--ui-icon-medium); min-width: 0; }
 .search-result-title, .search-result-detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.search-result-detail { grid-column: 1 / -1; }
+.search-result-title, .search-result-meta { grid-row: 1; align-self: end; }
+.search-result-title { grid-column: 2; }
+.search-result-meta { grid-column: 3; }
+.search-result:not(:has(.search-result-detail)) :is(.search-result-title, .search-result-meta) { grid-row: 1 / 3; align-self: center; }
+.search-result-detail { grid-column: 2 / -1; grid-row: 2; align-self: start; }
 .search-result-meta, .search-result-detail, .search-footer { color: var(--ui-fg-muted); font-size: var(--ui-text-xs); }
-.search-result-meta { align-self: start; }
 .search-footer { display: flex; min-height: var(--ui-h-sm); align-items: center; justify-content: space-between; }
 .search-navigation { gap: var(--ui-space-1); }
 .board-tools { --width: 44rem; gap: var(--ui-space-3); }

@@ -65,17 +65,16 @@ function createBoardOrganization({ panel, layer, exitButton, view, getItems, get
     }
   }
 
-  function createSection(box) {
-    const before = history();
+  function createSection(box, { name, before = history(), members: inside } = {}) {
     let index = sections.length + 1;
     while (sections.some(section => section.name === 'Section ' + index)) index++;
-    const section = { id: crypto.randomUUID(), name: 'Section ' + index, box };
+    const section = { id: crypto.randomUUID(), name: name || 'Section ' + index, box };
     sections = [...sections, section];
-    const inside = getItems().filter(item => !item.node.hidden && contains(box, item));
+    inside ??= getItems().filter(item => !item.node.hidden && contains(box, item));
     inside.forEach(item => { item.sectionId = section.id; });
     select(inside, section.id);
     changed(before);
-    requestAnimationFrame(() => editName(section.id));
+    if (!name) requestAnimationFrame(() => editName(section.id));
   }
 
   function editName(id) {

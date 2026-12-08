@@ -89,7 +89,8 @@ const websiteCards = createWebsiteCards({ api, setIcon, isPinterestLink, isXPost
   canInteract: () => tool === 'select' && !space && !gesture && !document.hidden && !document.querySelector('dialog[open], .status-menu:popover-open'),
 });
 const boardSearch = createBoardSearch(searchDialog, { getItems: () => items, getSections: () => organization.getData().sections,
-  getSource: originalReferenceLink, formatTime: timeLabel, onJump: jumpToSearchResult });
+  getSource: originalReferenceLink, formatTime: timeLabel, onJump: jumpToSearchResult, setIcon,
+  recognizeText: api.recognizeCardText, loadPinterestImage: api.pinterestSearchImage });
 const organizer = element('organizer');
 const organization = createBoardOrganization({
   panel: organizer, layer: element('section-layer'), exitButton: element('exit-isolation'),
@@ -1129,6 +1130,7 @@ function paintDrawing(item) {
 }
 
 const pinterestPinPath = /^\/pin\/(?:[^/?#]+--)?\d{5,25}(?:[/?#]|$)/;
+const pinterestDomain = /(?:^|\.)pinterest\.(?:com(?:\.au|\.br|\.mx)?|co\.uk|ca|de|fr|it|es|jp)$/;
 function isPinterestLink(link) {
   if (!/^https?:\/\//i.test(link || '')) return false;
   const url = URL.parse(link);
@@ -1138,8 +1140,17 @@ function isPinterestLink(link) {
   if (hostname === 'assets.pinterest.com' && pathname === '/ext/embed.html') {
     return /^\d{5,25}$/.test(url.searchParams.get('id') || '');
   }
-  return /(?:^|\.)pinterest\.(?:com(?:\.au|\.br|\.mx)?|co\.uk|ca|de|fr|it|es|jp)$/.test(hostname)
-    && pinterestPinPath.test(pathname);
+  return pinterestDomain.test(hostname) && pinterestPinPath.test(pathname);
+}
+
+function couldBePinterestBoard(link) {
+  const url = URL.parse(link || '');
+  if (!url || !['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.port) return false;
+  if (/^(?:www\.)?pin\.it$/.test(url.hostname)) return url.pathname.length > 1;
+  if (!pinterestDomain.test(url.hostname)) return false;
+  const parts = /^\/([\w-]+)\/([\w-]+)\/?$/.exec(url.pathname);
+  return Boolean(parts && !parts[2].startsWith('_') &&
+    !/^(?:pin|ideas|search|today|settings|business|resource|help|explore|login|shopping)$/i.test(parts[1]));
 }
 
 function isXPostLink(link) {
@@ -2093,6 +2104,45 @@ function addGroup(media, point = boardCenter()) {
   changed(before);
 }
 
+async function importPinterestSection(link, point = boardCenter(), canInsert = () => true) {
+  if (!api.importPinterestBoard || !couldBePinterestBoard(link)) return false;
+  const loading = 'Reading Pinterest board…';
+  toast(loading, 0);
+  let result;
+  try {
+    result = await api.importPinterestBoard(link);
+  } finally {
+    if (element('toast').textContent === loading) element('toast').hidden = true;
+  }
+  if (!result) return false;
+  if (!canInsert()) return true;
+
+  const padding = 28;
+  const gap = 16;
+  const title = Array.from(result.name?.trim() || 'Pinterest board').slice(0, 80).join('');
+  const prepared = result.pins.slice(0, 100).map((pin, index) => {
+    const scale = Math.min(176 / pin.width, 150 / pin.height);
+    return { ...pin, width: pin.width * scale, height: pin.height * scale, x: index, y: 0 };
+  });
+  const positions = arrangedReferencePositions(prepared, 'grid', gap);
+  const extents = boundsOf(positions.map(({ item, x, y }) => ({ x, y, width: item.width, height: item.height })));
+  const origin = worldPoint(point);
+  const box = { ...origin, width: extents.right + padding * 2, height: extents.bottom + padding * 2 };
+  const bounds = boundsOf([...items, ...organization.getData().sections.flatMap(section => section.box ? [section.box] : [])]);
+  if (box.x < bounds.right + gap && box.x + box.width > bounds.left - gap &&
+      box.y < bounds.bottom + gap && box.y + box.height > bounds.top - gap) box.x = bounds.right + padding;
+
+  const before = historyState();
+  organization.exitIsolation();
+  const added = positions.map(({ item, x, y }) => addItem({ ...item, x: box.x + padding + x, y: box.y + padding + y }));
+  setTool('select');
+  organization.createSection(box, { name: title, before, members: added });
+  fit([box]);
+  const count = added.length;
+  toast(result.total > count && count < 100 ? `Imported ${count} pins · Pinterest shared part of this board` : `Imported ${count} ${count === 1 ? 'pin' : 'pins'}`);
+  return true;
+}
+
 function cloneGroup(group, distance) {
   if (!group.length) return;
   const before = historyState();
@@ -2217,7 +2267,12 @@ function deleteSelection() {
 async function pasteReferences() {
   const input = await api.paste();
   if (!input) return;
-  if (input.items) {
+  if (input.pinterestLink) {
+    if (!await importPinterestSection(input.pinterestLink)) {
+      const media = await api.resolveLink(input.pinterestLink);
+      if (media) addGroup([media]);
+    }
+  } else if (input.items) {
     if (!input.items.length) return;
     const bounds = boundsOf(input.items);
     const visible = worldPoint({ x: 0, y: 0 });
@@ -4359,6 +4414,10 @@ element('editor-form').addEventListener('submit', async event => {
   submit.disabled = true;
   element('editor-error').hidden = true;
   try {
+    if (!replacement && !settings.hint && await importPinterestSection(settings.url, boardCenter(), () => dialog.open && token === linkRequest)) {
+      if (dialog.open && token === linkRequest) dialog.close();
+      return;
+    }
     const media = await resolveEditorLink(settings);
     if (!dialog.open || token !== linkRequest) return;
     if (replacement) {
@@ -4383,7 +4442,7 @@ element('editor-form').addEventListener('submit', async event => {
 async function run(action, value) {
   if (busy) return;
   if (editingNote && action !== 'note-edit') finishNote();
-  const onBoard = ['new', 'open', 'open-path', 'save', 'save-as', 'media', 'drop', 'repeat-action'];
+  const onBoard = ['new', 'open', 'open-path', 'save', 'save-as', 'media', 'drop', 'paste', 'repeat-action'];
   if (onBoard.includes(action)) busy = true;
   const single = selected.size === 1 ? [...selected][0] : null;
   try {
@@ -4399,6 +4458,7 @@ async function run(action, value) {
       case 'drop': {
         const files = value.files;
         const links = value.links || [];
+        if (links.length === 1 && await importPinterestSection(links[0].url, value.point)) break;
         let skipped = 0;
         const postLink = links.some(link => isPinterestLink(link.url) || isXPostLink(link.url));
         if (files.length && (!postLink || files.some(file => typeof file === 'string' || file.type.startsWith('video/')))) {
@@ -4835,13 +4895,13 @@ function droppedLinks(transfer) {
   fragment.innerHTML = transfer.getData('text/html');
   const href = fragment.content.querySelector('a[href]')?.getAttribute('href');
   const links = [...new Set([...uri, ...moz, ...text, href].map(referenceWebLink).filter(Boolean))];
-  let pin = links.find(isPinterestLink);
-  if (!pin && pinterestPinPath.test(href || '')) {
-    const source = fragment.content.querySelector('img[src], video[src], video[poster]');
-    const cdn = [source?.getAttribute('src'), source?.getAttribute('poster'), ...links]
-      .some(link => /^https:\/\/(i|v1)\.pinimg\.com\//i.test(link || ''));
-    if (cdn) pin = new URL(href, 'https://www.pinterest.com/').href;
-  }
+  const media = fragment.content.querySelector('img[src], video[src], video[poster]');
+  const fromPinterest = [media?.getAttribute('src'), media?.getAttribute('poster'), ...links]
+    .some(link => /^https:\/\/(i|v1)\.pinimg\.com\//i.test(link || ''));
+  const pinterestHref = fromPinterest && /^\/(?!\/)/.test(href || '') ? new URL(href, 'https://www.pinterest.com/').href : null;
+  const boardLink = links.find(couldBePinterestBoard) || (couldBePinterestBoard(pinterestHref) ? pinterestHref : null);
+  if (boardLink) return [{ url: boardLink }];
+  const pin = links.find(isPinterestLink) || (isPinterestLink(pinterestHref) ? pinterestHref : null);
   const socialPost = pin || links.find(isXPostLink);
   if (socialPost) return [{ url: socialPost, type: fragment.content.querySelector('video') ? 'webvideo' : undefined }];
   const post = links.find(link => {

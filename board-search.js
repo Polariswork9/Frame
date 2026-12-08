@@ -17,18 +17,22 @@ function searchExcerpt(text, terms) {
   return (start ? '…' : '') + line.slice(start, start + 140) + (start + 140 < line.length ? '…' : '');
 }
 
-function findCanvasMatches(items, query, formatTime, sectionNames, getSource) {
+function findCanvasMatches(items, query, formatTime, sectionNames, getSource, getText) {
   const terms = query ? query.split(/\s+/) : [];
   const matches = [];
   for (const item of items) {
     const label = searchItemLabels[item.type] || 'Reference';
-    const source = getSource(item) || item.path || '';
+    const path = item.path || '';
+    const source = getSource(item) || (['text', 'drawing'].includes(item.type) || /^(?:data|blob):/i.test(path) ? '' : path);
     const title = item.type === 'text' ? String(item.path || '').trim() || label : item.name || label;
     const titleKey = normalizeSearchText(title);
-    const fields = normalizeSearchText([title, item.type === 'text' ? '' : source, sectionNames.get(item.sectionId), ...(item.tags || [])].join(' '));
-    if (terms.every(term => fields.includes(term))) {
-      const rank = titleKey === query ? 0 : terms.every(term => titleKey.includes(term)) ? 1 : 2;
-      matches.push({ item, title, label, detail: item.type === 'text' ? '' : source, rank });
+    const recognized = getText(item);
+    const fields = normalizeSearchText([title, source, item.shapeLabel, sectionNames.get(item.sectionId), ...(item.tags || [])].join(' '));
+    if (terms.every(term => fields.includes(term) || recognized?.normalized.includes(term))) {
+      const textMatch = terms.some(term => recognized?.normalized.includes(term));
+      const rank = titleKey === query ? 0 : terms.every(term => titleKey.includes(term)) ? 1 :
+        terms.every(term => fields.includes(term)) ? 2 : 3;
+      matches.push({ item, title, label, detail: textMatch ? recognized.text : item.shapeLabel || source, rank });
     }
     for (const note of item.videoNotes || []) {
       const time = formatTime(note.time);
@@ -42,7 +46,7 @@ function findCanvasMatches(items, query, formatTime, sectionNames, getSource) {
   return matches.sort((a, b) => a.rank - b.rank);
 }
 
-function createBoardSearch(dialog, { getItems, getSections, getSource, formatTime, onJump }) {
+function createBoardSearch(dialog, { getItems, getSections, getSource, formatTime, onJump, setIcon, recognizeText, loadPinterestImage }) {
   const input = dialog.querySelector('input');
   const list = dialog.querySelector('[role="listbox"]');
   const status = dialog.querySelector('[role="status"]');
@@ -55,6 +59,14 @@ function createBoardSearch(dialog, { getItems, getSections, getSource, formatTim
   let terms = [];
   let active = 0;
   let sectionNames = new Map();
+  let refreshTimer;
+  const textIndex = createSearchTextIndex(recognizeText, loadPinterestImage, () => {
+    if (!dialog.open || !terms.length || refreshTimer) return;
+    refreshTimer = setTimeout(() => {
+      refreshTimer = undefined;
+      if (dialog.open) refresh(true, false);
+    }, 90);
+  });
   const typeOf = item => searchItemLabels[item.type] || 'Reference';
   const sourceOf = item => {
     const source = getSource(item);
@@ -83,11 +95,14 @@ function createBoardSearch(dialog, { getItems, getSections, getSource, formatTim
     list.hidden = !matches.length;
     actions.hidden = matches.length < 2;
     input.setAttribute('aria-expanded', String(Boolean(matches.length)));
-    const summary = matches.length ? (active + 1) + ' of ' + matches.length :
+    const summary = matches.length ? (active + 1) + ' of ' + matches.length : terms.length && textIndex.active ? '' :
       terms.length || Object.values(filters).some(field => field.value) ? 'No matching references' : 'Search or filter references';
-    if (status.textContent !== summary) status.textContent = summary;
+    const indexing = terms.length && textIndex.active ? 'Reading card text…' :
+      terms.length && textIndex.unavailable ? 'Text recognition needs a Windows OCR language.' : '';
+    const message = [summary, indexing].filter(Boolean).join(' · ');
+    if (status.textContent !== message) status.textContent = message;
     const start = Math.floor(active / pageSize) * pageSize;
-    const rows = matches.slice(start, start + pageSize).map(({ title, label, detail }, index) => {
+    const rows = matches.slice(start, start + pageSize).map(({ item, title, label, detail }, index) => {
       const position = start + index;
       const row = document.createElement('li');
       row.className = 'ui-menu-item search-result';
@@ -103,7 +118,7 @@ function createBoardSearch(dialog, { getItems, getSections, getSource, formatTim
       const meta = document.createElement('span');
       meta.className = 'search-result-meta';
       meta.textContent = label;
-      row.append(name, meta);
+      row.append(searchThumbnail(item, setIcon), name, meta);
       if (detail) {
         const excerpt = document.createElement('small');
         excerpt.className = 'search-result-detail';
@@ -122,7 +137,7 @@ function createBoardSearch(dialog, { getItems, getSections, getSource, formatTim
     }
   }
 
-  function refresh(keepSelection = false) {
+  function refresh(keepSelection = false, scanText = true) {
     const current = keepSelection ? matches[active] : null;
     const query = normalizeSearchText(input.value.trim());
     terms = query ? query.split(/\s+/) : [];
@@ -130,7 +145,8 @@ function createBoardSearch(dialog, { getItems, getSections, getSource, formatTim
     const filtered = terms.length || type || section || source || tag ? getItems().filter(item =>
       (!type || typeOf(item) === type) && (!section || (item.sectionId || 'unsectioned') === section) &&
       (!source || sourceOf(item) === source) && (!tag || item.tags?.some(value => value.toLowerCase() === tag))) : [];
-    matches = findCanvasMatches(filtered, query, formatTime, sectionNames, getSource);
+    if (scanText) textIndex.update(terms.length ? filtered : []);
+    matches = findCanvasMatches(filtered, query, formatTime, sectionNames, getSource, textIndex.get);
     active = current ? Math.max(0, matches.findIndex(result => result.item === current.item && result.note === current.note)) : 0;
     render();
   }
@@ -166,6 +182,7 @@ function createBoardSearch(dialog, { getItems, getSections, getSource, formatTim
   });
   previous.addEventListener('click', () => move(-1));
   next.addEventListener('click', () => move(1));
+  dialog.addEventListener('close', () => { if (!dialog.open) textIndex.update([]); });
 
   return {
     open() {
@@ -180,6 +197,7 @@ function createBoardSearch(dialog, { getItems, getSections, getSource, formatTim
     },
     reset() {
       if (dialog.open) dialog.close();
+      textIndex.reset();
       input.value = '';
       for (const field of Object.values(filters)) field.value = '';
       matches = [];

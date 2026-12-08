@@ -52,7 +52,7 @@ pub fn pin_id(url: &Url) -> Option<String> {
     valid_id(id).then(|| id.to_owned())
 }
 
-fn short_link(url: &Url) -> bool {
+pub fn short_link(url: &Url) -> bool {
     matches!(url.host_str(), Some("pin.it" | "www.pin.it"))
         && url.path().len() > 1
         && url.username().is_empty()
@@ -86,7 +86,7 @@ pub fn video_embed(id: &str) -> Url {
     url
 }
 
-fn cdn_image(value: &str) -> Option<Url> {
+pub(crate) fn cdn_image(value: &str) -> Option<Url> {
     web_url(value).filter(|url| {
         url.scheme() == "https"
             && url.host_str() == Some("i.pinimg.com")
@@ -168,10 +168,13 @@ impl EmbedMetadata {
     }
 }
 
-async fn follow_short_link(client: &reqwest::Client, mut url: Url) -> Option<String> {
+pub(crate) async fn short_destination(client: &reqwest::Client, mut url: Url) -> Option<Url> {
     for _ in 0..4 {
-        if let Some(id) = pin_id(&url) {
-            return Some(id);
+        if url.scheme() == "https"
+            && url.port().is_none()
+            && (pin_id(&url).is_some() || board_path(&url).is_some())
+        {
+            return Some(url);
         }
         if url.scheme() != "https"
             || url.port().is_some()
@@ -193,7 +196,7 @@ async fn follow_short_link(client: &reqwest::Client, mut url: Url) -> Option<Str
             )
             .ok()?;
     }
-    pin_id(&url)
+    None
 }
 
 async fn oembed(client: &reqwest::Client, url: &Url) -> Option<EmbedMetadata> {
@@ -266,7 +269,13 @@ async fn public_pin_metadata(client: &reqwest::Client, url: &Url) -> Option<Embe
 }
 
 pub async fn resolve(client: &reqwest::Client, url: Url, hint: Option<&str>) -> Media {
-    let Some(id) = follow_short_link(client, url.clone()).await else {
+    let id = match pin_id(&url) {
+        Some(id) => Some(id),
+        None => short_destination(client, url.clone())
+            .await
+            .and_then(|target| pin_id(&target)),
+    };
+    let Some(id) = id else {
         return Media::new("website", url.as_str(), "Pinterest Pin");
     };
     let url = canonical_url(&id);
@@ -283,6 +292,168 @@ pub async fn resolve(client: &reqwest::Client, url: Url, hint: Option<&str>) -> 
         }
     }
     metadata.media(&url, hint)
+}
+
+pub fn board_path(url: &Url) -> Option<(&str, &str)> {
+    let host = url.host_str()?;
+    if !pinterest_domain(host)
+        || url.port().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return None;
+    }
+    let mut parts = url
+        .path()
+        .trim_end_matches('/')
+        .strip_prefix('/')?
+        .split('/');
+    let (owner, slug) = (parts.next()?, parts.next()?);
+    let valid = |part: &str| {
+        !part.is_empty()
+            && part.len() <= 250
+            && part
+                .bytes()
+                .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, b'_' | b'-'))
+    };
+    if parts.next().is_some()
+        || !valid(owner)
+        || !valid(slug)
+        || slug.starts_with('_')
+        || matches!(
+            owner,
+            "pin"
+                | "ideas"
+                | "search"
+                | "today"
+                | "settings"
+                | "business"
+                | "resource"
+                | "help"
+                | "explore"
+                | "login"
+                | "shopping"
+        )
+    {
+        return None;
+    }
+    Some((owner, slug))
+}
+
+#[derive(serde::Serialize)]
+pub struct ImportedBoard {
+    name: String,
+    total: usize,
+    pins: Vec<ImportedPin>,
+}
+
+#[derive(serde::Serialize)]
+struct ImportedPin {
+    #[serde(flatten)]
+    media: Media,
+    width: u32,
+    height: u32,
+}
+
+fn widget_board(value: &Value, owner: &str, slug: &str) -> Option<ImportedBoard> {
+    let payload = &value["data"];
+    let board = &payload["board"];
+    let board_url = Url::parse(&format!("https://{PINTEREST}"))
+        .ok()?
+        .join(board["url"].as_str()?)
+        .ok()?;
+    let (actual_owner, actual_slug) = board_path(&board_url)?;
+    if !owner.eq_ignore_ascii_case(actual_owner) || !slug.eq_ignore_ascii_case(actual_slug) {
+        return None;
+    }
+    let name = clean_title(board["name"].as_str().unwrap_or(slug));
+    let mut seen = std::collections::HashSet::new();
+    let pins: Vec<_> = payload["pins"]
+        .as_array()?
+        .iter()
+        .filter_map(|pin| {
+            let id = pin["id"].as_str().filter(|id| valid_id(id))?;
+            if !seen.insert(id) {
+                return None;
+            }
+            let image = ["736x", "564x", "474x", "236x", "orig"]
+                .into_iter()
+                .find_map(|size| {
+                    let image = &pin["images"][size];
+                    let url = image["url"].as_str().and_then(cdn_image)?;
+                    let width = image["width"]
+                        .as_u64()
+                        .filter(|width| (1..=20_000).contains(width))?;
+                    let height = image["height"]
+                        .as_u64()
+                        .filter(|height| (1..=20_000).contains(height))?;
+                    Some((url, width as u32, height as u32))
+                });
+            let video = pin["is_video"].as_bool().unwrap_or(false);
+            let title = ["title", "grid_title", "description"]
+                .into_iter()
+                .filter_map(|field| pin[field].as_str())
+                .find(|value| !value.trim().is_empty())
+                .unwrap_or_default();
+            let metadata = EmbedMetadata {
+                kind: if video { "video".into() } else { String::new() },
+                title: title.to_owned(),
+                thumbnail_url: image.as_ref().map(|(url, _, _)| url.to_string()),
+                ..Default::default()
+            };
+            let media = metadata.media(&canonical_url(id), None);
+            let (width, height) = image.map_or((320, 180), |(_, w, h)| (w, h));
+            Some(ImportedPin {
+                media,
+                width,
+                height,
+            })
+        })
+        .take(100)
+        .collect();
+    let total = board["pin_count"]
+        .as_u64()
+        .and_then(|count| usize::try_from(count).ok())
+        .unwrap_or(pins.len());
+    Some(ImportedBoard { name, total, pins })
+}
+
+pub async fn import_board(
+    client: &reqwest::Client,
+    url: Url,
+) -> Result<Option<ImportedBoard>, String> {
+    let target = match short_link(&url) {
+        true => short_destination(client, url).await,
+        false => Some(url),
+    };
+    let Some((owner, slug)) = target.as_ref().and_then(board_path) else {
+        return Ok(None);
+    };
+    let mut response = client
+        .get(format!(
+            "https://widgets.pinterest.com/v3/pidgets/boards/{owner}/{slug}/pins/"
+        ))
+        .send()
+        .await
+        .map_err(|_| "Could not reach Pinterest. Try again in a moment.")?;
+    if !response.status().is_success() {
+        return Err("Pinterest did not share this board. Check that the link is correct and the board is public.".into());
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(crate::err)? {
+        if body.len() + chunk.len() > 2 * 1024 * 1024 {
+            return Err("The Pinterest board response is too large.".into());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    let data =
+        serde_json::from_slice(&body).map_err(|_| "Pinterest returned an unreadable board.")?;
+    let board =
+        widget_board(&data, owner, slug).ok_or("Pinterest did not share pins for this board.")?;
+    if board.pins.is_empty() {
+        return Err("This Pinterest board has no pins to import.".into());
+    }
+    Ok(Some(board))
 }
 
 pub fn saved_pin(entry: &Value, path: &str) -> Option<Media> {
@@ -324,6 +495,35 @@ pub fn saved_pin(entry: &Value, path: &str) -> Option<Media> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn reads_public_board_pins_in_feed_order_and_preserves_pin_urls() {
+        let first = "123456789012345678";
+        let pins: Vec<_> = (0..105).map(|offset| json!({
+            "id": (123456789012345678_u64 + offset).to_string(), "is_video": offset == 1,
+            "images": {"564x": {"url":"https://i.pinimg.com/564x/a/b/example.jpg", "width":400, "height":600}}
+        })).collect();
+        let payload = json!({"data":{"board":{"name":"Reference poses","url":"/artist/poses/","pin_count":105},"pins":pins}});
+        let result = widget_board(&payload, "Artist", "poses").unwrap();
+        assert_eq!(result.name, "Reference poses");
+        assert_eq!(result.total, 105);
+        assert_eq!(result.pins.len(), 100);
+        assert_eq!(result.pins[0].media.path, canonical_url(first).as_str());
+        assert_eq!(result.pins[0].media.kind, "image");
+        assert_eq!((result.pins[0].width, result.pins[0].height), (400, 600));
+        assert_eq!(result.pins[1].media.kind, "webvideo");
+        assert!(widget_board(&payload, "someone-else", "other").is_none());
+
+        let board = Url::parse("https://www.pinterest.com/artist/poses/?tracking=share").unwrap();
+        assert_eq!(board_path(&board), Some(("artist", "poses")));
+        for link in [
+            "https://www.pinterest.com/artist/_saved/",
+            "https://www.pinterest.com/pin/123456/",
+            "https://pinterest.com.example.org/artist/poses/",
+        ] {
+            assert!(board_path(&Url::parse(link).unwrap()).is_none());
+        }
+    }
 
     #[test]
     fn accepts_pin_share_and_embed_urls_but_not_lookalikes() {

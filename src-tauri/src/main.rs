@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod board_bundle;
+mod card_ocr;
 #[cfg(windows)]
 mod document_association;
 #[cfg(windows)]
@@ -661,8 +662,11 @@ async fn paste(app: &AppHandle, state: &Runtime) -> Result<Value, String> {
     }
     let mut clipboard = arboard::Clipboard::new().map_err(err)?;
     let text = clipboard.get_text().unwrap_or_default();
-    if web_url(text.trim()).is_some() {
+    if let Some(url) = web_url(text.trim()) {
         drop(clipboard);
+        if pinterest::board_path(&url).is_some() || pinterest::short_link(&url) {
+            return Ok(json!({"pinterestLink": url.as_str()}));
+        }
         return Ok(resolve_link(state, &text, None)
             .await?
             .map_or(Value::Null, |media| playable(app, state, media)));
@@ -907,6 +911,10 @@ async fn frame_request(
                     .map_or(Value::Null, |media| playable(app, state, media)),
             )
         }
+        "pinterest-board" => {
+            let Some(link) = web_url(input(&payload, "link")) else { return Ok(Value::Null); };
+            Ok(json!(pinterest::import_board(&state.client, link).await?))
+        }
         #[cfg(windows)]
         "website-preview" => {
             if state.closing.load(Ordering::Relaxed) {
@@ -1030,6 +1038,23 @@ fn player_server() -> Result<String, String> {
 }
 
 #[tauri::command]
+async fn pinterest_search_image(window: WebviewWindow, state: State<'_, Runtime>, link: String) -> Result<tauri::ipc::Response, String> {
+    if window.label() != "main" {
+        return Err("Unavailable outside the Frame canvas.".into());
+    }
+    let url = pinterest::cdn_image(&link).ok_or("Choose a Pinterest image on the board.")?;
+    let mut response = state.client.get(url).send().await.map_err(err)?.error_for_status().map_err(err)?;
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(err)? {
+        if bytes.len() + chunk.len() > 5 * 1024 * 1024 {
+            return Err("The Pinterest image is too large to scan.".into());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+#[tauri::command]
 async fn website_frame(window: WebviewWindow, id: u32) -> Result<tauri::ipc::Response, String> {
     if window.label() != "main" {
         return Err("Unavailable outside the Frame canvas.".into());
@@ -1144,6 +1169,8 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            card_ocr::recognize_card_text,
+            pinterest_search_image,
             frame_request,
             transfers::write_media_chunk,
             web_video::capture_web_video_frame,

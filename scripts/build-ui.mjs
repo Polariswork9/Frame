@@ -18,7 +18,7 @@ if (previous) {
   await rm(destination, { recursive: true });
 }
 await mkdir(destination, { recursive: true });
-for (const file of ['index.css', 'theme.css', 'supply-ui.css', 'renderer.js', 'color-picker.js', 'shortcuts.js', 'selection-export.js', 'board-search.js', 'reference-tools.js', 'board-organization.js', 'motion-review.js', 'board-health.js', 'website-card.js', 'rust-bridge.js', 'images/frame.png', 'images/motion-reference.webp', 'icons/lucide.js', 'icons/LUCIDE-LICENSE.txt']) {
+for (const file of ['index.css', 'theme.css', 'supply-ui.css', 'renderer.js', 'color-picker.js', 'shortcuts.js', 'selection-export.js', 'board-search.js', 'search-media.js', 'reference-tools.js', 'board-organization.js', 'motion-review.js', 'board-health.js', 'website-card.js', 'rust-bridge.js', 'images/frame.png', 'images/motion-reference.webp', 'icons/lucide.js', 'icons/LUCIDE-LICENSE.txt']) {
   const target = path.join(destination, file);
   await mkdir(path.dirname(target), { recursive: true });
   await cp(file, target);
