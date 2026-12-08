@@ -42,15 +42,15 @@
   const writeMediaChunk = (id, position, data) => core.invoke('write_media_chunk', data, {
     headers: { 'x-frame-transfer': id, 'x-frame-position': String(position) },
   });
-  async function importDrop(file) {
-    const id = await request('transfer-begin', { name: file.name, size: file.size });
+  async function transferMedia(blob, name, finish) {
+    const id = await request('transfer-begin', { name, size: blob.size });
     try {
       const chunkSize = 1024 * 1024;
-      for (let position = 0; position < file.size; position += chunkSize) {
-        const data = await file.slice(position, position + chunkSize).arrayBuffer();
+      for (let position = 0; position < blob.size; position += chunkSize) {
+        const data = await blob.slice(position, position + chunkSize).arrayBuffer();
         await writeMediaChunk(id, position, data);
       }
-      return await call('transfer-finish', { id });
+      return await finish(id);
     } catch (error) {
       await request('transfer-cancel', { id }).catch(() => {});
       throw error;
@@ -82,7 +82,7 @@
         for (const [index, file] of files.entries()) {
           if (paths[index]) continue;
           try {
-            const item = await importDrop(file);
+            const item = await transferMedia(file, file.name, id => call('transfer-finish', { id }));
             if (item) result.items.push(item);
             else result.skipped++;
           } catch {
@@ -92,6 +92,9 @@
       }
       return result;
     },
+    importImage: (blob, name) => transferMedia(blob, name, id => call('transfer-finish', { id })),
+    exportImage: (blob, name) => transferMedia(blob, name, id => request('image-export', { id })),
+    captureVideoCanvas: id => core.invoke('capture_web_video_frame', { id }),
     resolveLink: (link, hint) => call('resolve-link', { link, hint }),
     captureWebsite: link => request('website-preview', { link }),
     openWebsiteSession: (id, link) => request('website-live-open', { id, link }),
@@ -109,6 +112,7 @@
     openLocalFile: path => request('open-file', { path }),
     localAsset: path => core.convertFileSrc(path),
     copy: elements => request('copy', { elements }),
+    copyColor: color => request('copy-color', { color }),
     paste: () => call('paste'),
     menu: (kind, options) => request('menu', { kind, options }),
     onWindowState: callback => event.listen('frame-window-state', ({ payload }) => callback(payload)),

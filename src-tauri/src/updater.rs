@@ -20,6 +20,9 @@ use crate::{err, scene::is_board};
 
 const REPO: &str = "youngmin2k/Frame";
 const API: &str = "https://api.github.com";
+const DOWNLOADS: &str = "https://github.com/youngmin2k/Frame/releases";
+const MANIFEST: &str = "Frame-update.json";
+const MAX_MANIFEST: usize = 4096;
 const WINDOWS_ASSET: &str = "Frame-win32-x64-";
 const PREVIOUS: &str = ".frame-previous-";
 const MAX_DOWNLOAD: u64 = 128 * 1024 * 1024;
@@ -36,12 +39,19 @@ struct Release {
     assets: Vec<Asset>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct Asset {
-    id: u64,
+    id: Option<u64>,
     name: String,
     size: u64,
     digest: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct PublicManifest {
+    version: String,
+    bytes: u64,
+    sha256: String,
 }
 
 #[derive(Debug)]
@@ -66,6 +76,7 @@ impl UpdateError {
 }
 
 enum Source<'a> {
+    Public(reqwest::Client),
     Cli(PathBuf),
     Https {
         client: reqwest::Client,
@@ -126,17 +137,21 @@ fn run_cli(mut command: Command, output: File, timeout: Duration) -> io::Result<
     }
 }
 
+fn github_client(redirect: reqwest::redirect::Policy) -> Result<reqwest::Client, UpdateError> {
+    Ok(reqwest::Client::builder()
+        .user_agent(concat!("Frame/", env!("CARGO_PKG_VERSION")))
+        .connect_timeout(Duration::from_secs(12))
+        .timeout(Duration::from_secs(90))
+        .redirect(redirect)
+        .build()
+        .map_err(err)?)
+}
+
 fn github_https(token: &str) -> Result<Source<'_>, UpdateError> {
     if token.len() > 512 || !token.bytes().all(|byte| byte.is_ascii_graphic()) {
         return Err(UpdateError::SignIn);
     }
-    let client = reqwest::Client::builder()
-        .user_agent(concat!("Frame/", env!("CARGO_PKG_VERSION")))
-        .connect_timeout(Duration::from_secs(12))
-        .timeout(Duration::from_secs(90))
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(err)?;
+    let client = github_client(reqwest::redirect::Policy::none())?;
     Ok(Source::Https { client, token })
 }
 
@@ -203,6 +218,7 @@ async fn releases(token: &str) -> Result<(Source<'_>, Vec<Release>), UpdateError
                 return Ok((Source::Cli(exe), list));
             }
         }
+        return Err(UpdateError::SignIn);
     }
     let source = github_https(token)?;
     let Source::Https { ref client, token } = source else {
@@ -222,6 +238,74 @@ async fn releases(token: &str) -> Result<(Source<'_>, Vec<Release>), UpdateError
     Ok((source, list))
 }
 
+fn public_client() -> Result<reqwest::Client, UpdateError> {
+    github_client(reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= 4 || !public_release_redirect(attempt.url()) {
+            attempt.error("GitHub returned an unexpected release redirect")
+        } else {
+            attempt.follow()
+        }
+    }))
+}
+
+async fn public_manifest(client: &reqwest::Client) -> Result<(Version, Asset), UpdateError> {
+    let mut response = client
+        .get(format!("{DOWNLOADS}/latest/download/{MANIFEST}"))
+        .header(reqwest::header::CACHE_CONTROL, "no-cache")
+        .timeout(Duration::from_secs(15))
+        .send()
+        .await
+        .map_err(|_| {
+            "Could not check GitHub Releases. Check your connection and try again.".to_owned()
+        })?;
+    if response.status() == reqwest::StatusCode::NOT_FOUND {
+        return Err(UpdateError::SignIn);
+    }
+    if !response.status().is_success() {
+        return Err(format!(
+            "GitHub Releases returned HTTP {}. Try again later.",
+            response.status().as_u16()
+        )
+        .into());
+    }
+    let mut data = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(err)? {
+        if data.len() + chunk.len() > MAX_MANIFEST {
+            return Err("GitHub returned oversized Frame update information."
+                .to_owned()
+                .into());
+        }
+        data.extend_from_slice(&chunk);
+    }
+    let manifest = serde_json::from_slice::<PublicManifest>(&data)
+        .map_err(|_| "GitHub returned unreadable Frame update information.".to_owned())?;
+    manifest_candidate(manifest).ok_or_else(|| {
+        "GitHub returned invalid Frame update information."
+            .to_owned()
+            .into()
+    })
+}
+
+fn stable_version(value: &str) -> Option<Version> {
+    let version = Version::parse(value).ok()?;
+    (version.pre.is_empty() && version.build.is_empty()).then_some(version)
+}
+
+fn manifest_candidate(manifest: PublicManifest) -> Option<(Version, Asset)> {
+    let version = stable_version(&manifest.version)?;
+    let asset = Asset {
+        id: None,
+        name: format!("{WINDOWS_ASSET}{version}.zip"),
+        size: manifest.bytes,
+        digest: Some(format!("sha256:{}", manifest.sha256)),
+    };
+    valid_asset(&asset).then_some((version, asset))
+}
+
+fn valid_asset(asset: &Asset) -> bool {
+    asset.size > 0 && asset.size <= MAX_DOWNLOAD && valid_digest(asset).is_some()
+}
+
 fn choose_update<'a>(releases: &'a [Release], current: &Version) -> Option<(Version, &'a Asset)> {
     releases
         .iter()
@@ -229,17 +313,15 @@ fn choose_update<'a>(releases: &'a [Release], current: &Version) -> Option<(Vers
             if release.draft || release.prerelease {
                 return None;
             }
-            let version = Version::parse(release.tag_name.strip_prefix('v')?).ok()?;
-            if !version.pre.is_empty() || !version.build.is_empty() || &version <= current {
+            let version = stable_version(release.tag_name.strip_prefix('v')?)?;
+            if &version <= current {
                 return None;
             }
             let expected = format!("{WINDOWS_ASSET}{version}.zip");
-            let asset = release.assets.iter().find(|asset| {
-                asset.name == expected
-                    && asset.size > 0
-                    && asset.size <= MAX_DOWNLOAD
-                    && valid_digest(asset).is_some()
-            })?;
+            let asset = release
+                .assets
+                .iter()
+                .find(|asset| asset.id.is_some() && asset.name == expected && valid_asset(asset))?;
             Some((version, asset))
         })
         .max_by(|(a, _), (b, _)| a.cmp(b))
@@ -250,15 +332,31 @@ fn valid_digest(asset: &Asset) -> Option<&str> {
     (value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())).then_some(value)
 }
 
+async fn update_candidate(
+    token: &str,
+) -> Result<Option<(Source<'_>, Version, Asset)>, UpdateError> {
+    let current = Version::parse(CURRENT).map_err(err)?;
+    if token.is_empty() {
+        let client = public_client()?;
+        match public_manifest(&client).await {
+            Ok((version, asset)) => {
+                return Ok((version > current).then_some((Source::Public(client), version, asset)));
+            }
+            Err(UpdateError::SignIn) => {} // Private or older releases can still use the authenticated path.
+            Err(error) => return Err(error),
+        }
+    }
+    let (source, list) = releases(token).await?;
+    Ok(choose_update(&list, &current).map(|(version, asset)| (source, version, asset.clone())))
+}
+
 pub async fn check(token: &str) -> Result<Value, String> {
-    let releases = match releases(token).await {
-        Ok((_, list)) => list,
+    let update = match update_candidate(token).await {
+        Ok(value) => value
+            .map(|(_, version, asset)| json!({"version":version.to_string(),"bytes":asset.size})),
         Err(UpdateError::SignIn) => return Ok(json!({"current": CURRENT, "status": "sign-in"})),
         Err(error) => return Err(error.message()),
     };
-    let current = Version::parse(CURRENT).map_err(err)?;
-    let update = choose_update(&releases, &current)
-        .map(|(version, asset)| json!({"version":version.to_string(),"bytes":asset.size}));
     Ok(
         json!({"current":CURRENT,"status":if update.is_some(){"ready"}else{"current"},"update":update}),
     )
@@ -266,12 +364,34 @@ pub async fn check(token: &str) -> Result<Value, String> {
 
 async fn download(
     source: Source<'_>,
+    version: &Version,
     asset: &Asset,
     file: &mut NamedTempFile,
 ) -> Result<(), UpdateError> {
-    let endpoint = format!("repos/{REPO}/releases/assets/{}", asset.id);
+    let api_endpoint = || {
+        asset
+            .id
+            .map(|id| format!("repos/{REPO}/releases/assets/{id}"))
+            .ok_or_else(|| "GitHub did not identify the update archive.".to_owned())
+    };
     match source {
+        Source::Public(client) => {
+            let response = client
+                .get(format!("{DOWNLOADS}/download/v{version}/{}", asset.name))
+                .send()
+                .await
+                .map_err(|_| "Could not download the update from GitHub Releases.".to_owned())?;
+            if !response.status().is_success() {
+                return Err(format!(
+                    "GitHub Releases returned HTTP {} for the update download.",
+                    response.status().as_u16()
+                )
+                .into());
+            }
+            write_download(response, asset, file).await?;
+        }
         Source::Cli(exe) => {
+            let endpoint = api_endpoint()?;
             let output = file.reopen().map_err(err)?;
             let success = tauri::async_runtime::spawn_blocking(move || {
                 let mut command = github_command(&exe, &endpoint);
@@ -289,11 +409,12 @@ async fn download(
             }
         }
         Source::Https { client, token } => {
+            let endpoint = api_endpoint()?;
             let response = github_request(&client, &endpoint, token, "application/octet-stream")
                 .send()
                 .await
                 .map_err(|_| "Could not start the GitHub download.".to_owned())?;
-            let mut response = if response.status().is_redirection() {
+            let response = if response.status().is_redirection() {
                 let url = response
                     .headers()
                     .get(reqwest::header::LOCATION)
@@ -311,30 +432,63 @@ async fn download(
             } else {
                 response_ok(response)?
             };
-            let mut count = 0;
-            while let Some(chunk) = response
-                .chunk()
-                .await
-                .map_err(|_| "The download was interrupted.".to_owned())?
-            {
-                count += chunk.len() as u64;
-                if count > asset.size {
-                    return Err("The download is larger than GitHub reported."
-                        .to_owned()
-                        .into());
-                }
-                file.write_all(&chunk).map_err(err)?;
-            }
+            write_download(response, asset, file).await?;
         }
     }
     Ok(())
 }
 
-fn github_download_url(url: &url::Url) -> bool {
+async fn write_download(
+    mut response: reqwest::Response,
+    asset: &Asset,
+    file: &mut NamedTempFile,
+) -> Result<(), UpdateError> {
+    let mut count = 0;
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| "The download was interrupted.".to_owned())?
+    {
+        count += chunk.len() as u64;
+        if count > asset.size {
+            return Err("The download is larger than GitHub reported."
+                .to_owned()
+                .into());
+        }
+        file.write_all(&chunk).map_err(err)?;
+    }
+    Ok(())
+}
+
+fn public_release_redirect(url: &url::Url) -> bool {
+    if github_download_url(url) {
+        return true;
+    }
+    if !github_https_url(url) || url.host_str() != Some("github.com") {
+        return false;
+    }
+    let Some((tag, asset)) = url
+        .path()
+        .strip_prefix(&format!("/{REPO}/releases/download/v"))
+        .and_then(|rest| rest.split_once('/'))
+    else {
+        return false;
+    };
+    let Some(version) = stable_version(tag) else {
+        return false;
+    };
+    asset == MANIFEST || asset == format!("{WINDOWS_ASSET}{version}.zip")
+}
+
+fn github_https_url(url: &url::Url) -> bool {
     url.scheme() == "https"
         && url.port().is_none()
         && url.username().is_empty()
         && url.password().is_none()
+}
+
+fn github_download_url(url: &url::Url) -> bool {
+    github_https_url(url)
         && matches!(
             url.host_str(),
             Some(
@@ -432,24 +586,18 @@ pub async fn prepare(profile: &Path, version: &str, token: &str) -> Result<Prepa
         .parent()
         .ok_or("Frame's folder is unavailable.")?
         .to_path_buf();
-    let (source, list) = releases(token).await.map_err(UpdateError::message)?;
-    let current = Version::parse(CURRENT).map_err(err)?;
-    let (_, asset) = choose_update(&list, &current)
-        .filter(|(next, _)| next.to_string() == version)
+    let (source, next, asset) = update_candidate(token)
+        .await
+        .map_err(UpdateError::message)?
+        .filter(|(_, next, _)| next.to_string() == version)
         .ok_or("The release has changed. Check for updates again.")?;
     let mut file = tempfile::Builder::new()
         .prefix("frame-release-")
         .tempfile()
         .map_err(err)?;
-    download(source, asset, &mut file)
+    download(source, &next, &asset, &mut file)
         .await
         .map_err(UpdateError::message)?;
-    let asset = Asset {
-        id: asset.id,
-        name: asset.name.clone(),
-        size: asset.size,
-        digest: asset.digest.clone(),
-    };
     let staged =
         tauri::async_runtime::spawn_blocking(move || verify_and_extract(file, &asset, &directory))
             .await
@@ -596,7 +744,7 @@ mod tests {
             draft: false,
             prerelease: false,
             assets: vec![Asset {
-                id: 123,
+                id: Some(123),
                 name: format!("{WINDOWS_ASSET}{version}.zip"),
                 size: 48,
                 digest,
@@ -654,7 +802,7 @@ mod tests {
         corrupted.as_file_mut().rewind().unwrap();
         corrupted.write_all(b"ZZ").unwrap();
         let asset = Asset {
-            id: 1,
+            id: Some(1),
             name: "test.zip".into(),
             size,
             digest: Some(format!("sha256:{digest}")),
@@ -681,6 +829,50 @@ mod tests {
             "https://login@release-assets.githubusercontent.com",
         ] {
             assert!(!github_download_url(&url::Url::parse(url).unwrap()));
+        }
+    }
+
+    #[test]
+    fn public_manifest_names_a_bounded_stable_windows_archive() {
+        let make = |version: &str, bytes, sha256: &str| PublicManifest {
+            version: version.into(),
+            bytes,
+            sha256: sha256.into(),
+        };
+        let hash = "a".repeat(64);
+        let (version, asset) = manifest_candidate(make("2.9.4", 4096, &hash)).unwrap();
+        assert_eq!(version.to_string(), "2.9.4");
+        assert_eq!(asset.name, "Frame-win32-x64-2.9.4.zip");
+        assert_eq!(valid_digest(&asset), Some(hash.as_str()));
+        for invalid in ["2.9.4-beta.1", "2.9.4+build", "../download", "v2.9.4"] {
+            assert!(manifest_candidate(make(invalid, 4096, &hash)).is_none());
+        }
+        assert!(manifest_candidate(make("2.9.4", 0, &hash)).is_none());
+        assert!(manifest_candidate(make("2.9.4", MAX_DOWNLOAD + 1, &hash)).is_none());
+        assert!(manifest_candidate(make("2.9.4", 4096, &"z".repeat(64))).is_none());
+    }
+
+    #[test]
+    fn public_release_redirects_stay_in_frame_releases_or_github_storage() {
+        let permits = |address| public_release_redirect(&url::Url::parse(address).unwrap());
+        assert!(permits(
+            "https://github.com/youngmin2k/Frame/releases/download/v2.9.4/Frame-update.json"
+        ));
+        assert!(permits(
+            "https://github.com/youngmin2k/Frame/releases/download/v2.9.4/Frame-win32-x64-2.9.4.zip"
+        ));
+        assert!(permits(
+            "https://release-assets.githubusercontent.com/asset?signature=sample"
+        ));
+        for address in [
+            "https://api.github.com/repos/youngmin2k/Frame/releases",
+            "https://github.com/another/Frame/releases/download/v2.9.4/Frame-update.json",
+            "https://github.com/youngmin2k/Frame/releases/download/v2.9.4/Frame-win32-x64-2.9.3.zip",
+            "https://github.com/youngmin2k/Frame/releases/download/v2.9.4-rc/Frame-update.json",
+            "https://github.com/youngmin2k/Frame/releases/download/v2.9.4/FrameSetup.exe",
+            "https://release-assets.githubusercontent.com.example.org/asset",
+        ] {
+            assert!(!permits(address));
         }
     }
 }

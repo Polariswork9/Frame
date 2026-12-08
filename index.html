@@ -107,6 +107,7 @@
           <button class="ui-btn ui-btn--sm ui-btn--primary" id="loop-play" data-action="play"><i data-icon="pause"></i><span>Pause</span></button>
           <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" data-action="loop-replay" title="Play from loop start" aria-label="Play from loop start"><i data-icon="restart"></i></button>
           <button class="ui-btn ui-btn--sm ui-btn--ghost" id="loop-add-note" data-action="video-note-new"><i data-icon="video-note"></i>Add note</button>
+          <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" id="loop-snapshot" type="button" data-action="loop-snapshot" title="Capture frame" aria-label="Capture frame" hidden><i data-icon="snapshot"></i></button>
         </div>
         <button class="ui-btn ui-btn--sm ui-btn--ghost loop-reset" data-action="loop-reset">Reset range</button>
       </div>
@@ -162,8 +163,11 @@
       <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" id="selection-more" popovertarget="selection-menu" title="More selection actions" aria-label="More selection actions"><i data-icon="more"></i></button>
       <div class="ui-popup status-menu" id="selection-menu" popover data-side="top" role="group" aria-label="More selection actions">
         <button class="ui-menu-item" id="add-video-note" type="button" data-action="video-note-new" hidden><i data-icon="video-note"></i>Add note at playhead</button>
+        <button class="ui-menu-item" id="capture-video-frame" type="button" data-action="video-snapshot" hidden><i data-icon="snapshot"></i>Capture frame</button>
         <button class="ui-menu-item" id="review-single-motion" type="button" data-action="motion-review" hidden><i data-icon="motion-review"></i>Motion Review</button>
         <button class="ui-menu-item" id="compress-video" type="button" data-action="compress" hidden><i data-icon="compress"></i>Compress video</button>
+        <button class="ui-menu-item" id="export-image-png" type="button" data-action="image-export-png" hidden><i data-icon="download"></i>Export as PNG…</button>
+        <button class="ui-menu-item" id="export-image-jpg" type="button" data-action="image-export-jpg" hidden><i data-icon="download"></i>Export as JPG…</button>
         <button class="ui-menu-item" id="group-selection" type="button" data-action="group" hidden><i data-icon="group"></i>Group <kbd class="ui-kbd menu-key" id="group-key">Ctrl G</kbd></button>
         <button class="ui-menu-item" id="ungroup-selection" type="button" data-action="ungroup" hidden><i data-icon="ungroup"></i>Ungroup <kbd class="ui-kbd menu-key" id="ungroup-key">Ctrl Shift G</kbd></button>
         <button class="ui-menu-item" type="button" data-action="layer-front"><i data-icon="layer-front"></i>Bring to front <kbd class="ui-kbd menu-key" id="layer-front-key">Ctrl Shift ]</kbd></button>
@@ -361,13 +365,16 @@
         <span class="ui-color-swatch" aria-hidden="true"></span>
         <label for="picker-hex">Hex</label>
         <input class="ui-input" id="picker-hex" type="text" autocomplete="off" spellcheck="false" required pattern="#?([0-9a-fA-F]{3}|[0-9a-fA-F]{6})">
+        <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" id="picker-eyedropper" type="button" aria-label="Pick a color from the screen" title="Eyedropper" hidden><i data-icon="eyedropper"></i></button>
       </div>
+      <p id="picker-sample-status" role="status" hidden></p>
       <div class="editor-actions">
         <button class="ui-btn ui-btn--sm ui-btn--outline" id="picker-cancel" type="button">Cancel</button>
         <button class="ui-btn ui-btn--sm ui-btn--primary" id="picker-apply" type="submit">Apply</button>
       </div>
     </form>
   </dialog>
+  <div class="ui-popup status-menu" id="video-note-menu" popover role="group" aria-label="Video note actions"></div>
   <dialog class="ui-dialog" id="video-note-editor" aria-labelledby="video-note-title">
     <form id="video-note-form">
       <header>

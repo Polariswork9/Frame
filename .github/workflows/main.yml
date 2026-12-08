@@ -19,6 +19,7 @@ jobs:
           path: |
             out/frame-*/*.zip
             out/frame-*/FrameSetup.exe
+            out/frame-*/Frame-update.json
           if-no-files-found: error
 
   github-release:
@@ -45,14 +46,23 @@ jobs:
           test "${#assets[@]}" -eq 1
           asset="${assets[0]}"
           setup="$(dirname "$asset")/FrameSetup.exe"
+          manifest="$(dirname "$asset")/Frame-update.json"
           test -s "$asset"
           test -s "$setup"
+          test -s "$manifest"
           if gh release view "$FRAME_TAG" --repo "$FRAME_REPO" >/dev/null 2>&1; then
-            names="$(gh release view "$FRAME_TAG" --repo "$FRAME_REPO" --json assets --jq '.assets[].name')"
+            published="$(gh release view "$FRAME_TAG" --repo "$FRAME_REPO" --json assets)"
+            names="$(jq -r '.assets[].name' <<< "$published")"
             grep -Fxq "$(basename "$asset")" <<< "$names"
             if ! grep -Fxq "FrameSetup.exe" <<< "$names"; then
               gh release upload "$FRAME_TAG" "$setup" --repo "$FRAME_REPO"
             fi
+            if ! grep -Fxq "Frame-update.json" <<< "$names"; then
+              jq -ce --arg name "$(basename "$asset")" --arg version "${FRAME_TAG#v}" \
+                '.assets[] | select(.name == $name and (.digest // "" | test("^sha256:[a-fA-F0-9]{64}$"))) | {version: $version, bytes: .size, sha256: (.digest | ltrimstr("sha256:"))}' \
+                <<< "$published" > "$manifest"
+              gh release upload "$FRAME_TAG" "$manifest" --repo "$FRAME_REPO"
+            fi
             exit 0
           fi
-          gh release create "$FRAME_TAG" "$asset" "$setup" --repo "$FRAME_REPO" --verify-tag --title "Frame ${FRAME_TAG#v}" --generate-notes
+          gh release create "$FRAME_TAG" "$asset" "$setup" "$manifest" --repo "$FRAME_REPO" --verify-tag --title "Frame ${FRAME_TAG#v}" --generate-notes

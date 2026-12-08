@@ -1,16 +1,21 @@
 import {
-  createElement, ArrowUpRight, ChevronDown, ChevronUp, Circle, CircleHelp, Clapperboard, Copy, Ellipsis, Eraser, Focus, FolderOpen,
-  BringToFront, Globe, Group, Highlighter, ImagePlus, Link2, Maximize, Minimize, Minus, Minimize2, Paintbrush, Palette, PanelsTopLeft, PanelTopClose, PanelTopOpen, Pause, Pencil, Pin, PinOff, Play, Plus, SendToBack,
+  createElement, ArrowUpRight, Camera, ChevronDown, ChevronUp, Circle, CircleHelp, Clapperboard, Copy, Download, Ellipsis, Eraser, Focus, FolderOpen,
+  BringToFront, Globe, Group, Highlighter, ImagePlus, Link2, Maximize, Minimize, Minus, Minimize2, Paintbrush, Palette, PanelsTopLeft, PanelTopClose, PanelTopOpen, Pause, Pencil, Pin, PinOff, Pipette, Play, Plus, SendToBack,
   RectangleHorizontal, Repeat2, Replace, RotateCw, Save, Search, Shapes, ShieldCheck, SkipBack, Trash2, Type, Volume2, VolumeX, X,
   StepBack, StepForward, StickyNote, Ungroup, ZoomIn, ZoomOut,
 } from 'lucide';
+
+const timelineMarker = [['path', {
+  d: 'M6 2h12a2.5 2.5 0 0 1 2.5 2.5v11.2a2.5 2.5 0 0 1-.9 1.9l-6 5a2.5 2.5 0 0 1-3.2 0l-6-5a2.5 2.5 0 0 1-.9-1.9V4.5A2.5 2.5 0 0 1 6 2Z',
+  fill: 'currentColor', stroke: 'none',
+}]];
 
 const controls = {
   chevron: ChevronDown, pin: PinOff, 'pin-active': Pin, minus: Minus, square: Maximize,
   restore: Minimize, close: X, pen: Pencil, marker: Highlighter, eraser: Eraser, note: Type, shape: Shapes,
   'shape-style': Paintbrush,
-  palette: Palette, compress: Minimize2, website: Globe, 'open-link': ArrowUpRight, 'replace-link': Replace,
-  'video-note': StickyNote,
+  palette: Palette, eyedropper: Pipette, compress: Minimize2, website: Globe, 'open-link': ArrowUpRight, 'replace-link': Replace,
+  'video-note': StickyNote, 'timeline-note': timelineMarker, snapshot: Camera, download: Download,
   rectangle: RectangleHorizontal, ellipse: Circle, arrow: ArrowUpRight, folder: FolderOpen,
   save: Save, link: Link2, plus: Plus, 'add-media': ImagePlus, fit: Focus,
   help: CircleHelp, copy: Copy, trash: Trash2, repeat: Repeat2, play: Play, pause: Pause,

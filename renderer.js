@@ -14,6 +14,7 @@ const dialog = element('editor');
 const searchDialog = element('board-search');
 const shapeDialog = element('shape-style');
 const videoNoteDialog = element('video-note-editor');
+const videoNoteMenu = element('video-note-menu');
 const videoDialog = element('video-preview');
 const videoSurface = element('video-preview-surface');
 const shelf = element('tool-shelf');
@@ -52,7 +53,8 @@ const strokeWidths = { pen: { fine: 3, wide: 6 }, marker: { fine: 16, wide: 24 }
 const noteColors = {};
 const notePickers = { textColor: element('text-color'), noteFill: element('note-fill') };
 const defaultNoteColors = Object.fromEntries(Object.entries(notePickers).map(([field, picker]) => [field, picker.value]));
-const colorPicker = createFrameColorPicker(element('color-dialog'));
+const colorPicker = createFrameColorPicker(element('color-dialog'),
+  color => api.copyColor ? api.copyColor(color) : navigator.clipboard.writeText(color));
 let noteColorPreview;
 let gesture;
 const dragReleases = new WeakSet();
@@ -60,6 +62,8 @@ let windowGesture;
 let suppressContextMenu = false;
 let space = false;
 let busy = false;
+let capturingFrame = false;
+let exportingImage = false;
 let editingNote;
 let previewItem;
 let resumeInlinePreview = false;
@@ -171,6 +175,7 @@ function refreshStatus() {
   const single = selected.size === 1 ? selected.values().next().value : null;
   element('open-loop').hidden = !isVideo(single);
   element('add-video-note').hidden = !isVideo(single);
+  element('capture-video-frame').hidden = !canCaptureFrame(single);
   element('review-motion').hidden = selected.size !== 2 || ![...selected].every(canReview);
   element('review-single-motion').hidden = !canReview(single);
   element('edit-shape-style').hidden = !single?.shape;
@@ -180,6 +185,9 @@ function refreshStatus() {
   paletteButton.title = paletteButton.dataset.tip = paletteLabel;
   paletteButton.setAttribute('aria-label', paletteLabel);
   element('compress-video').hidden = !canCompress(single);
+  for (const id of ['export-image-png', 'export-image-jpg']) {
+    element(id).hidden = !api.exportImage || single?.type !== 'image';
+  }
   element('replace-selection').hidden = !single;
   element('repeat-selection').hidden = !lastRepeatableEdit?.accepts(single);
   element('group-selection').hidden = !canGroup(selected);
@@ -549,6 +557,7 @@ shelf.addEventListener('keydown', event => {
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 function renderView() {
+  if (videoNoteMenu.matches(':popover-open')) videoNoteMenu.hidePopover();
   world.style.transform = 'translate(' + view.x + 'px,' + view.y + 'px) scale(' + view.scale + ')';
   board.style.setProperty('--scale', view.scale);
   const gridSize = 22 * (view.scale < 0.75 ? 1 : Math.min(view.scale, 2));
@@ -1467,6 +1476,7 @@ function addItem(data, position, id = ++nextID) {
       media.src = item.src;
     } else {
       item.localVideo = !/^https?:\/\//i.test(item.path);
+      if (api.importImage && item.localVideo) media.crossOrigin = 'anonymous';
       media.preload = 'metadata';
       media.muted = true;
       media.loop = item.loopEnabled;
@@ -2350,7 +2360,8 @@ board.addEventListener('contextmenu', event => {
   api.menu('item', {
     x: event.clientX, y: event.clientY, selected: selected.size > 0,
     replace: Boolean(single),
-    video: isVideo(single), note: single?.type === 'text', image: single?.type === 'image', compress: canCompress(single),
+    video: isVideo(single), snapshot: canCaptureFrame(single), note: single?.type === 'text',
+    image: single?.type === 'image', compress: canCompress(single),
     pinterest: Boolean(api.openWebsite && isPinterestLink(single?.path)),
     xPost: Boolean(api.openWebsite && isXPostLink(single?.path)),
   });
@@ -2427,6 +2438,165 @@ function timeLabel(seconds = 0, precision = 1) {
   return minutes + ':' + second + '.' + fraction;
 }
 
+function canCaptureFrame(item) {
+  return Boolean(api.importImage && (item?.type === 'video' || usesVideoCanvas(item) && api.captureVideoCanvas));
+}
+
+function imageFilename(name, suffix, extension) {
+  const stem = Array.from((name || 'Image').replace(/\.[a-z0-9]{1,6}$/i, '')
+    .replace(/[<>:"/\\|?*\u0000-\u001f]/g, ' ')).slice(0, 80).join('').trim().replace(/[. ]+$/, '');
+  const reserved = /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(stem);
+  return (stem ? (reserved ? '_' : '') + stem : 'Image') + suffix + '.' + extension;
+}
+
+function encodeImage(source, width, height, format) {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext('2d');
+  if (format === 'jpg') {
+    context.fillStyle = '#ffffff';
+    context.fillRect(0, 0, width, height);
+  }
+  context.drawImage(source, 0, 0);
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(blob => {
+      if (blob && blob.size <= 128 * 1024 * 1024) resolve(blob);
+      else reject(new Error('The image could not be encoded at this size.'));
+    }, format === 'jpg' ? 'image/jpeg' : 'image/png', 0.98);
+  });
+}
+
+function waitForVideoFrame(video, ready = () => !video.seeking && video.readyState >= 2 && video.videoWidth > 0) {
+  if (ready()) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const events = ['loadedmetadata', 'loadeddata', 'seeked', 'error'];
+    const finish = error => {
+      clearTimeout(timer);
+      events.forEach(type => video.removeEventListener(type, check));
+      if (error) reject(new Error(error));
+      else resolve();
+    };
+    const check = () => {
+      if (video.error) finish('The video source could not be loaded for capture.');
+      else if (ready()) finish();
+    };
+    const timer = setTimeout(() => finish('Wait for the video frame to load.'), 4500);
+    events.forEach(type => video.addEventListener(type, check));
+    check();
+  });
+}
+
+async function captureNativeFrame(item) {
+  syncNativeVideoSource(item, true);
+  const video = item.media;
+  await waitForVideoFrame(video);
+  const time = video.currentTime;
+  const encode = source => encodeImage(source, source.videoWidth, source.videoHeight, 'png');
+  try {
+    return { time, blob: await encode(video) };
+  } catch (error) {
+    if (item.localVideo || error.name !== 'SecurityError') throw error;
+  }
+  // A direct web stream may allow CORS even when its inline player was loaded without it.
+  const source = document.createElement('video');
+  source.crossOrigin = 'anonymous';
+  source.preload = 'auto';
+  source.muted = true;
+  source.src = item.src;
+  try {
+    await waitForVideoFrame(source, () => source.readyState >= 1);
+    source.currentTime = time;
+    await waitForVideoFrame(source);
+    return { time, blob: await encode(source) };
+  } catch {
+    throw new Error('This video host restricts frame capture. Add the original video file to capture a frame.');
+  } finally {
+    source.removeAttribute('src');
+    source.load();
+  }
+}
+
+async function captureVideoFrame(item) {
+  if (!canCaptureFrame(item) || capturingFrame || item.videoFailed || busy) return;
+  capturingFrame = true;
+  item.videoCardSnapshot.disabled = true;
+  if (loopItem === item) element('loop-snapshot').disabled = true;
+  try {
+    const timeAtClick = videoCardTime(item);
+    flushVideoCardSeek(item);
+    const { time, blob } = usesVideoCanvas(item) ? {
+      time: timeAtClick,
+      blob: new Blob([await api.captureVideoCanvas(item.canvasPlayerId ?? 0)], { type: 'image/png' }),
+    } : await captureNativeFrame(item);
+    if (!item.node.isConnected) return;
+    const header = new DataView(await blob.slice(16, 24).arrayBuffer());
+    const width = header.getUint32(0);
+    const height = header.getUint32(4);
+    const name = imageFilename(item.name, ' - ' + timeLabel(time, 3).replace(':', '-'), 'png');
+    const media = await api.importImage(blob, name);
+    if (!item.node.isConnected) return;
+    if (!media) throw new Error('The captured frame could not be added to the board.');
+    const before = historyState();
+    const scale = Math.min(item.width / width, item.height / height, 1);
+    const gap = 14 / view.scale;
+    let x = item.x + item.width + gap;
+    for (const other of items.filter(other => other.y < item.y + height * scale &&
+      other.y + other.height > item.y).sort((a, b) => a.x - b.x)) {
+      if (x < other.x + other.width && x + width * scale > other.x) x = other.x + other.width + gap;
+    }
+    const snapshot = addItem({ ...media, x, y: item.y, width: width * scale, height: height * scale });
+    organization.assignPosition(snapshot);
+    changed(before);
+    toast(`Frame captured · ${width} × ${height}`);
+  } catch (error) {
+    toast(String(error.message || error));
+  } finally {
+    capturingFrame = false;
+    item.videoCardSnapshot.disabled = item.videoFailed;
+    if (loopItem) element('loop-snapshot').disabled = loopItem.videoFailed;
+  }
+}
+
+async function exportImage(item, format) {
+  if (item?.type !== 'image' || !api.exportImage || exportingImage) return;
+  exportingImage = true;
+  try {
+    const src = new URL(item.src, document.baseURI);
+    const matching = format === 'png' ? /\.png$/i : /\.jpe?g$/i;
+    let blob;
+    if (matching.test(src.pathname)) {
+      const response = await fetch(src, { signal: AbortSignal.timeout(10000) }).catch(() => null);
+      if (response?.ok) {
+        const original = await response.blob();
+        const signature = new Uint8Array(await original.slice(0, 8).arrayBuffer());
+        const expected = format === 'png' ? [137, 80, 78, 71, 13, 10, 26, 10] : [255, 216, 255];
+        if (expected.every((value, index) => value === signature[index])) blob = original;
+      }
+    }
+    if (!blob) {
+      let image = item.media;
+      if (/^https?:$/.test(src.protocol) && src.hostname !== 'asset.localhost') {
+        image = new Image();
+        image.crossOrigin = 'anonymous';
+        image.src = src.href;
+      }
+      try {
+        await image.decode();
+        blob = await encodeImage(image, image.naturalWidth, image.naturalHeight, format);
+      } catch (error) {
+        if (image === item.media) throw error;
+        throw new Error('This image host restricts export. Add the original image file to export it.');
+      }
+    }
+    if (blob.size > 128 * 1024 * 1024) throw new Error('The image is too large to export.');
+    const path = await api.exportImage(blob, imageFilename(item.name, '', format));
+    if (path) toast(`Image exported as ${format.toUpperCase()}`);
+  } finally {
+    exportingImage = false;
+  }
+}
+
 function parseTime(input) {
   const parts = input.trim().replace(',', '.').split(':');
   if (!parts.length || parts.length > 3 || parts.some(part => !/^\d+(?:\.\d+)?$/.test(part))) return NaN;
@@ -2457,6 +2627,9 @@ function refreshLoop() {
   const item = loopItem;
   if (!item) return;
   const available = hasDuration(item);
+  const camera = element('loop-snapshot');
+  camera.hidden = !canCaptureFrame(item);
+  camera.disabled = capturingFrame || item.videoFailed;
   element('loop-source').textContent = item.name;
   element('loop-duration').textContent = available ? 'Duration ' + timeLabel(item.duration) : 'Waiting for video';
   element('loop-label').textContent = '—';
@@ -2570,6 +2743,10 @@ function mountVideoControls(item, overlay) {
     showVideoNoteEditor(item);
   });
   item.videoCardNote.classList.add('video-card-note');
+  if (canCaptureFrame(item)) {
+    item.videoCardSnapshot = button('Capture frame', 'snapshot', () => captureVideoFrame(item));
+    item.videoCardSnapshot.classList.add('video-card-snapshot');
+  }
   const timeline = document.createElement('div');
   timeline.className = 'video-card-timeline';
   const scrub = document.createElement('input');
@@ -2599,6 +2776,7 @@ function mountVideoControls(item, overlay) {
   item.videoCardTime = output;
   timeline.append(scrub, item.videoNoteTrack, output);
   controls.append(item.videoCardPlay, timeline, item.videoCardNote);
+  if (item.videoCardSnapshot) controls.append(item.videoCardSnapshot);
   item.videoControls = controls;
   overlay.append(controls);
   item.node.append(item.videoNotePopover);
@@ -2642,10 +2820,83 @@ function renderVideoNotes(item) {
       group.notes.length + ' notes near ' + timeLabel(group.notes[0].time);
     marker.setAttribute('aria-label', marker.title);
     if (group.notes.length > 1) marker.textContent = group.notes.length;
+    else {
+      const icon = document.createElement('i');
+      setIcon(icon, 'timeline-note');
+      marker.append(icon);
+    }
     marker.addEventListener('click', () => openVideoNotes(item, group.notes));
+    marker.addEventListener('contextmenu', event => {
+      event.preventDefault();
+      event.stopPropagation();
+      openVideoNoteMenu(item, group.notes, marker, event);
+    });
     track.append(marker);
   }
 }
+
+function openVideoNoteMenu(item, notes, marker, event) {
+  const bounds = marker.getBoundingClientRect();
+  const x = event.button === 2 ? event.clientX : bounds.left;
+  const y = event.button === 2 ? event.clientY : bounds.bottom;
+  const place = () => {
+    const gap = 8;
+    const { width, height } = videoNoteMenu.getBoundingClientRect();
+    videoNoteMenu.style.left = clamp(x, gap, innerWidth - width - gap) + 'px';
+    videoNoteMenu.style.top = clamp(y, gap, innerHeight - height - gap) + 'px';
+  };
+  const option = (label, choose, icon, danger = false) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'ui-menu-item';
+    button.classList.toggle('ui-menu-item--danger', danger);
+    if (icon) {
+      const symbol = document.createElement('i');
+      setIcon(symbol, icon);
+      button.append(symbol);
+    }
+    button.append(label);
+    button.addEventListener('click', choose);
+    return button;
+  };
+  const select = edit => {
+    const act = note => {
+      videoNoteMenu.hidePopover();
+      if (!item.node.isConnected || !item.videoNotes.includes(note)) return;
+      if (edit) showVideoNoteEditor(item, note);
+      else updateVideoNotes(item, item.videoNotes.filter(entry => entry !== note));
+    };
+    if (notes.length === 1) {
+      act(notes[0]);
+    } else {
+      videoNoteMenu.replaceChildren(...notes.map(note =>
+        option(timeLabel(note.time, 3) + ' · ' + note.text.slice(0, 75), () => act(note))));
+      place();
+      videoNoteMenu.firstElementChild?.focus({ preventScroll: true });
+    }
+  };
+  if (videoNoteMenu.matches(':popover-open')) videoNoteMenu.hidePopover();
+  videoNoteMenu.replaceChildren(option('Edit note', () => select(true), 'pen'),
+    option('Delete note', () => select(false), 'trash', true));
+  videoNoteMenu.showPopover({ source: marker });
+  place();
+  videoNoteMenu.firstElementChild.focus({ preventScroll: true });
+}
+
+videoNoteMenu.addEventListener('keydown', event => {
+  event.stopPropagation();
+  if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
+  event.preventDefault();
+  const options = [...videoNoteMenu.children];
+  const index = options.indexOf(document.activeElement);
+  const step = event.key === 'ArrowUp' ? -1 : 1;
+  const next = event.key === 'Home' ? 0 : event.key === 'End' ? options.length - 1 :
+    (index + step + options.length) % options.length;
+  options[next]?.focus({ preventScroll: true });
+});
+videoNoteMenu.addEventListener('toggle', () => {
+  if (!videoNoteMenu.matches(':popover-open')) videoNoteMenu.replaceChildren();
+});
 
 function videoNoteDurationChanged(item) {
   renderVideoNotes(item);
@@ -2907,7 +3158,7 @@ async function checkForUpdates() {
       element('updates-status').textContent = 'Frame ' + offeredUpdate.version + ' is available · ' + fileSize(offeredUpdate.bytes);
       updatesAction.textContent = 'Update and restart';
     } else if (result.status === 'sign-in') {
-      element('updates-status').textContent = 'GitHub denied access to the Frame releases. Check the releases page or try again.';
+      element('updates-status').textContent = 'The update file is unavailable. Open GitHub releases to download Frame directly.';
     } else {
       element('updates-status').textContent = 'Frame is up to date.';
     }
@@ -3622,6 +3873,10 @@ async function run(action, value) {
       case 'shape-defaults': showShapeStyle(); break;
       case 'shape-edit': if (single?.shape) showShapeStyle(single); break;
       case 'palette': if (single?.type === 'image') await showPalette(single); break;
+      case 'image-export-png': await exportImage(single, 'png'); break;
+      case 'image-export-jpg': await exportImage(single, 'jpg'); break;
+      case 'video-snapshot': await captureVideoFrame(single); break;
+      case 'loop-snapshot': await captureVideoFrame(loopItem); break;
       case 'compress': if (canCompress(single)) showCompression(single); break;
       case 'video-note-new': if (isVideo(single)) showVideoNoteEditor(single); break;
       case 'video-note-delete':

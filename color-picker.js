@@ -1,6 +1,6 @@
 'use strict';
 
-function createFrameColorPicker(dialog) {
+function createFrameColorPicker(dialog, copyColor) {
   const form = dialog.querySelector('form');
   const title = dialog.querySelector('h2');
   const area = dialog.querySelector('#picker-area');
@@ -8,7 +8,11 @@ function createFrameColorPicker(dialog) {
   const hue = dialog.querySelector('#picker-hue');
   const hex = dialog.querySelector('#picker-hex');
   const applyButton = dialog.querySelector('#picker-apply');
+  const eyedropper = dialog.querySelector('#picker-eyedropper');
+  const sampleStatus = dialog.querySelector('#picker-sample-status');
+  eyedropper.hidden = typeof window.EyeDropper !== 'function';
   let session;
+  let sampling;
   let color;
   let h = 0;
   let s = 0;
@@ -85,7 +89,7 @@ function createFrameColorPicker(dialog) {
     h = hue.valueAsNumber;
     updateFromArea();
   });
-  hex.addEventListener('input', () => {
+  function updateFromHex() {
     if (!session) return;
     const valid = normalize(hex.value);
     applyButton.disabled = !valid;
@@ -94,17 +98,53 @@ function createFrameColorPicker(dialog) {
     readHex(color);
     render();
     session.preview?.(color);
-  });
+  }
+  hex.addEventListener('input', updateFromHex);
   hex.addEventListener('keydown', event => {
     if (event.key !== 'Enter' || event.isComposing) return;
     event.preventDefault();
     if (!applyButton.disabled) form.requestSubmit();
   });
 
+  eyedropper.addEventListener('click', async () => {
+    if (!session || sampling) return;
+    const current = session;
+    sampling = new AbortController();
+    eyedropper.disabled = true;
+    sampleStatus.hidden = true;
+    try {
+      const result = await new window.EyeDropper().open({ signal: sampling.signal });
+      if (session !== current) return;
+      const picked = result.sRGBHex.toUpperCase();
+      hex.value = picked;
+      updateFromHex();
+      hex.focus({ preventScroll: true });
+      try {
+        await copyColor(picked);
+        if (session === current) reportSample('Copied ' + picked);
+      } catch {
+        if (session === current) reportSample('Color sampled. Could not copy the HEX value.', true);
+      }
+    } catch (error) {
+      if (session === current && error.name !== 'AbortError') reportSample('Could not pick a screen color.', true);
+    } finally {
+      sampling = null;
+      eyedropper.disabled = false;
+    }
+  });
+
+  function reportSample(message, failed = false) {
+    sampleStatus.textContent = message;
+    sampleStatus.toggleAttribute('data-error', failed);
+    sampleStatus.hidden = false;
+    place();
+  }
+
   function finish(commit) {
     if (!session) return;
     const { apply, cancel } = session;
     session = null;
+    sampling?.abort();
     if (dialog.open) dialog.close();
     if (commit) apply(color);
     else cancel?.();
@@ -144,6 +184,7 @@ function createFrameColorPicker(dialog) {
       color = normalize(options.anchor.value) || '#000000';
       readHex(color);
       title.textContent = options.title;
+      sampleStatus.hidden = true;
       hex.value = color.toUpperCase();
       applyButton.disabled = false;
       render();

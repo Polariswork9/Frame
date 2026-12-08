@@ -1,4 +1,5 @@
 import { spawnSync, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
@@ -38,11 +39,20 @@ if (launcher) {
   const license = await readFile(path.join(root, 'node_modules', 'mediabunny', 'LICENSE'));
   const { version } = JSON.parse(await readFile(path.join(root, 'node_modules', 'mediabunny', 'package.json'), 'utf8'));
   const notice = new TextEncoder().encode(`Frame includes Mediabunny ${version} under the Mozilla Public License 2.0.\r\nSource: https://www.npmjs.com/package/mediabunny/v/${version}\r\n`);
-  await writeFile(zip, zipSync({
+  const archive = zipSync({
     'Frame.exe': await readFile(exe),
     'licenses/MEDIABUNNY-LICENSE.txt': license,
     'licenses/THIRD-PARTY.txt': notice,
-  }, { level: 6 }));
+  }, { level: 6 });
+  const manifest = {
+    version: framePackage.version,
+    bytes: archive.length,
+    sha256: createHash('sha256').update(archive).digest('hex'),
+  };
+  await Promise.all([
+    writeFile(zip, archive),
+    writeFile(path.join(target, 'Frame-update.json'), JSON.stringify(manifest) + '\n'),
+  ]);
   console.log(zip);
 
   if (args.includes('--setup')) {

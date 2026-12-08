@@ -16,6 +16,7 @@ function startFrameVideo(config) {
   let previousVideo;
   const encrypted = new WeakSet();
   const observed = new WeakSet();
+  let capture;
   let nextSample = {};
   const notify = data => Object.assign(nextSample, data);
   window.frameVideoSnapshot = () => {
@@ -24,6 +25,49 @@ function startFrameVideo(config) {
     nextSample = {};
     return result;
   };
+  // Keep the full-resolution PNG separate from the adaptive JPEG preview.
+  window.frameVideoCapture = (token, offset) => {
+    if (offset === null) {
+      const job = capture = { token, data: null };
+      setTimeout(() => { if (capture === job) capture = undefined; }, 15000);
+      void captureFrame(job);
+      return true;
+    }
+    if (capture?.token !== token) return '!The video frame is no longer available.';
+    if (offset < 0) {
+      capture = undefined;
+      return true;
+    }
+    return capture.data?.startsWith('!') ? capture.data : capture.data?.slice(offset, offset + 524288) ?? null;
+  };
+
+  async function captureFrame(job) {
+    try {
+      const deadline = performance.now() + 2000;
+      let video;
+      while (capture === job && performance.now() < deadline) {
+        video = currentVideo();
+        if (encrypted.has(video)) throw new Error('This video uses protected playback.');
+        if (!Number.isFinite(state.seek) && video?.readyState >= 2 && !video.seeking && video.videoWidth) break;
+        video = null;
+        await new Promise(resolve => setTimeout(resolve, 30));
+      }
+      if (capture !== job) return;
+      if (!video) throw new Error('Wait for the video frame to load.');
+      const canvas = document.createElement('canvas');
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      canvas.getContext('2d').drawImage(video, 0, 0);
+      const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+      if (!blob || blob.size > 128 * 1024 * 1024) throw new Error('This frame is too large to capture.');
+      const reader = new FileReader();
+      reader.onload = () => { job.data = reader.result.split(',')[1]; };
+      reader.onerror = () => { job.data = '!The video frame could not be encoded.'; };
+      reader.readAsDataURL(blob);
+    } catch (error) {
+      job.data = '!' + (error.name === 'SecurityError' ? 'This video provider restricts frame capture.' : error.message);
+    }
+  }
   window.frameVideoControl = (action, value) => {
     if (action === 'show') {
       state.active = true;

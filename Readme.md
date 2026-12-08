@@ -31,7 +31,9 @@ Frame là bảng tham chiếu đa phương tiện cho Windows, chạy trên Rust
 - Bật **Shape** rồi bấm **Style** để đặt màu fill, màu viền và độ dày viền cho hình mới. Khi chọn một hình đã vẽ, nút **Edit shape style** chỉnh riêng hình đó.
 - Kéo chuột phải để di chuyển cửa sổ. Kéo chuột giữa hoặc giữ **Space** để di chuyển canvas. Cuộn hoặc giữ **Ctrl+Space** và kéo để thu phóng.
 - Chọn video rồi bấm **Loop** hoặc nhấp đúp để đặt hai mốc. Khả năng phát tệp phụ thuộc codec mà WebView2 hỗ trợ. Với video yêu cầu đăng nhập, có DRM hoặc bị giới hạn xem trước, thẻ video có nút **Open video page** để mở trang nguồn.
-- Rê chuột lên thẻ video để hiện **Play/Pause**, timeline và dấu ghi chú. Khi chỉ chọn thẻ, video phát với các nút ẩn. Kéo thanh tua tới khung hình cần ghi chú rồi bấm **Add note at playhead** ngay trên thẻ. Bấm vào một mốc để nhảy tới đó, xem hoặc chỉnh sửa ghi chú.
+- Rê chuột lên thẻ video để hiện **Play/Pause**, timeline và dấu ghi chú. Khi chỉ chọn thẻ, video phát với các nút ẩn. Tua tới khung hình rồi bấm **Add note at playhead** để ghi chú. Bấm trái vào dấu để xem và nhảy tới mốc. Bấm phải để **Edit note** hoặc **Delete note**.
+- Bấm icon camera **Capture frame** trên thẻ video hoặc trong bảng **Loop** để thêm ảnh PNG cạnh video. Ảnh giữ độ phân giải của khung hình đang giải mã, kể cả khi thẻ được thu nhỏ. Video trực tuyến phụ thuộc độ phân giải và quyền chụp của nguồn phát.
+- Chọn một thẻ ảnh rồi mở **More selection actions** để **Export as PNG…** hoặc **Export as JPG…**. Menu chuột phải của ảnh cũng có **Export image**. PNG giữ nền trong suốt. JPG dùng nền trắng và nén ở chất lượng cao.
 - Chọn video cục bộ rồi mở **More selection actions → Compress video** để nén ở mức 1080p hoặc 720p. Frame chỉ thay clip trên bảng khi kết quả nhỏ hơn, giữ nguyên tệp nguồn, ghi chú và loop. Các video đã nén được lưu bên trong `.frame` khi bấm **Save**.
 
 **Save** và **Save As** lưu bảng cùng ảnh, video, audio, mô hình và các tệp nguồn cục bộ vào một file `.frame`. Để chia sẻ bảng, gửi file này và mở bằng Frame 2.1 trở lên. Frame giữ link video và các tài nguyên trực tuyến dưới dạng URL, nên nội dung đó cần Internet. Khi lưu bảng cũ hoặc bảng AnimRef `.purgif`, Frame đóng gói các tệp nguồn hiện có.
@@ -52,6 +54,6 @@ Bản portable nằm trong thư mục `out/frame-<version>/`. Mở trực tiếp
 
 Chạy `npm run package:setup` để tạo thêm `FrameSetup.exe` cho Windows x64 trong cùng thư mục. Bộ cài dùng tài khoản Windows hiện tại và thêm Frame vào Start Menu. Có thể tải cả bộ cài lẫn bản portable từ [GitHub Releases](https://github.com/youngmin2k/Frame/releases/latest).
 
-Dùng **Check for updates…** trong menu tên board để cập nhật bản portable hoặc bản cài Windows từ [GitHub Releases](https://github.com/youngmin2k/Frame/releases). Repo Frame công khai và cập nhật không cần đăng nhập GitHub hay nhập token. Frame xác minh SHA-256, thay `Frame.exe` trong thư mục hiện tại rồi mở lại board đã lưu. Với bản cài, Frame cũng cập nhật phiên bản hiển thị trong danh sách ứng dụng Windows.
+Dùng **Check for updates…** trong menu tên board để cập nhật bản portable hoặc bản cài Windows từ [GitHub Releases](https://github.com/youngmin2k/Frame/releases). Từ 2.9.4, Frame kiểm tra bằng `Frame-update.json` và tải trực tiếp từ trang phát hành công khai, không dùng hạn mức GitHub API hay cần token. Frame xác minh SHA-256, thay `Frame.exe` trong thư mục hiện tại rồi mở lại board đã lưu. Với bản cài, Frame cũng cập nhật phiên bản hiển thị trong danh sách ứng dụng Windows.
 
 Frame phát triển từ [AnimRef](https://github.com/lettucegoblin/AnimRef) của lettucegoblin theo [giấy phép MIT](LICENSE).

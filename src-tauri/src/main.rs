@@ -554,11 +554,20 @@ fn popup(window: &WebviewWindow, state: &Runtime, value: &Value) -> Result<(), S
         if options["video"].as_bool() == Some(true) {
             menu = menu.text("trim", "Edit video loop…");
         }
+        if options["snapshot"].as_bool() == Some(true) {
+            menu = menu.text("video-snapshot", "Capture frame");
+        }
         if options["compress"].as_bool() == Some(true) {
             menu = menu.text("compress", "Compress video…");
         }
         if options["image"].as_bool() == Some(true) {
-            menu = menu.text("palette", "Extract color palette…");
+            menu = menu.text("palette", "Extract color palette…").item(
+                &SubmenuBuilder::new(window, "Export image")
+                    .text("image-export-png", "PNG…")
+                    .text("image-export-jpg", "JPG…")
+                    .build()
+                    .map_err(err)?,
+            );
         }
         if options["pinterest"].as_bool() == Some(true) {
             menu = menu.text("open-pin", "Open Pin on Pinterest");
@@ -893,8 +902,20 @@ async fn frame_request(
         "transfer-begin" => transfers::begin(state, &payload),
         "transfer-finish" => transfers::finish(app, state, &payload),
         "transfer-cancel" => transfers::cancel(state, &payload),
+        "image-export" => transfers::export_image(&window, state, &payload).await,
         "copy" => {
             copy_refs(&payload["elements"])?;
+            Ok(Value::Null)
+        }
+        "copy-color" => {
+            let color = input(&payload, "color");
+            if !color.strip_prefix('#').is_some_and(|hex| {
+                hex.len() == 6 && hex.bytes().all(|byte| byte.is_ascii_hexdigit())
+            }) {
+                return Err("Enter a valid HEX color.".into());
+            }
+            let mut clipboard = arboard::Clipboard::new().map_err(err)?;
+            clipboard.set_text(color).map_err(err)?;
             Ok(Value::Null)
         }
         "paste" => paste(app, state).await,
@@ -1068,6 +1089,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             frame_request,
             transfers::write_media_chunk,
+            web_video::capture_web_video_frame,
             web_video::start_web_video,
             website_frame
         ])

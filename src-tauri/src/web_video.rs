@@ -254,6 +254,108 @@ fn attach_frame_channel(
     Ok(())
 }
 
+#[tauri::command]
+pub async fn capture_web_video_frame(window: WebviewWindow, id: u32) -> Result<Response, String> {
+    if window.label() != "main" {
+        return Err("Unavailable outside the Frame canvas.".into());
+    }
+    #[cfg(windows)]
+    {
+        let player = window
+            .app_handle()
+            .get_webview_window(&label(id))
+            .ok_or("Hover over the video until it loads, then capture a frame.")?;
+        let token = uuid::Uuid::new_v4();
+        let result = read_web_video_frame(&player, token).await;
+        let _ = player.eval(format!("window.frameVideoCapture?.(\"{token}\", -1)"));
+        result.map(Response::new)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = id;
+        Err("Web video frame capture is supported on Windows.".into())
+    }
+}
+
+#[cfg(windows)]
+async fn read_web_video_frame(
+    window: &WebviewWindow,
+    token: uuid::Uuid,
+) -> Result<Vec<u8>, String> {
+    const CHUNK: usize = 524_288;
+    const MAX_BYTES: usize = 128 * 1024 * 1024;
+
+    let function = format!("window.frameVideoCapture?.(\"{token}\"");
+    let ready = capture_script(window, format!("{function}, null) ?? false")).await?;
+    if ready != "true" {
+        return Err("Wait for the video frame to load.".into());
+    }
+    let mut bytes = Vec::new();
+    let mut offset = 0;
+    let deadline = std::time::Instant::now() + Duration::from_secs(12);
+    while std::time::Instant::now() < deadline {
+        let response = capture_script(window, format!("{function}, {offset}) ?? null")).await?;
+        let chunk: Option<String> = serde_json::from_str(&response).map_err(err)?;
+        if let Some(chunk) = chunk {
+            if let Some(error) = chunk.strip_prefix('!') {
+                return Err(error.chars().take(200).collect());
+            }
+            let decoded = STANDARD.decode(&chunk).map_err(err)?;
+            if chunk.len() > CHUNK || bytes.len() + decoded.len() > MAX_BYTES {
+                return Err("This frame is too large to capture.".into());
+            }
+            bytes.extend(decoded);
+            if chunk.len() < CHUNK {
+                if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+                    return Ok(bytes);
+                }
+                return Err("The video frame could not be captured.".into());
+            }
+            offset += chunk.len();
+        } else {
+            tauri::async_runtime::spawn_blocking(|| std::thread::sleep(Duration::from_millis(45)))
+                .await
+                .map_err(err)?;
+        }
+    }
+    Err("The video frame took too long to capture.".into())
+}
+
+#[cfg(windows)]
+async fn capture_script(window: &WebviewWindow, script: String) -> Result<String, String> {
+    use webview2_com::ExecuteScriptCompletedHandler;
+    use windows_core::HSTRING;
+
+    let (send, receive) = std::sync::mpsc::sync_channel(1);
+    window
+        .with_webview(move |view| unsafe {
+            let response = send.clone();
+            let callback = ExecuteScriptCompletedHandler::create(Box::new(move |status, text| {
+                let _ = response.try_send(status.map_err(err).and_then(|_| {
+                    if text.len() <= 525_000 {
+                        Ok(text)
+                    } else {
+                        Err("Invalid snapshot response.".into())
+                    }
+                }));
+                Ok(())
+            }));
+            let result = view
+                .controller()
+                .CoreWebView2()
+                .and_then(|core| core.ExecuteScript(&HSTRING::from(script), &callback));
+            if let Err(error) = result {
+                let _ = send.try_send(Err(err(error)));
+            }
+        })
+        .map_err(err)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        receive.recv_timeout(Duration::from_secs(3)).map_err(err)?
+    })
+    .await
+    .map_err(err)?
+}
+
 #[cfg(not(windows))]
 fn attach_frame_channel(
     _: &WebviewWindow,

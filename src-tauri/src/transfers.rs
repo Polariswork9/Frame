@@ -1,8 +1,9 @@
 use crate::{Runtime, err, input, playable, scene};
+use rfd::AsyncFileDialog;
 use serde_json::{Value, json};
 use std::{
     fs::{self, File},
-    io::{Seek, SeekFrom, Write},
+    io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
 };
 use tauri::{
@@ -150,6 +151,71 @@ pub fn finish(app: &AppHandle, state: &Runtime, value: &Value) -> Result<Value, 
     }
     remove(transfer);
     Err("The media transfer was incomplete.".into())
+}
+
+pub async fn export_image(
+    window: &WebviewWindow,
+    state: &Runtime,
+    value: &Value,
+) -> Result<Value, String> {
+    let mut transfer = take(state, value)?.ok_or("This transfer has ended.")?;
+    let result = save_image(window, &mut transfer).await;
+    remove(transfer);
+    result
+}
+
+async fn save_image(window: &WebviewWindow, transfer: &mut Transfer) -> Result<Value, String> {
+    let name = transfer.path.file_name().ok_or("Invalid image name.")?;
+    let extension = scene::extension(&name.to_string_lossy());
+    let size = transfer.file.metadata().map_err(err)?.len();
+    if transfer.source_size.is_some()
+        || transfer.expected_size != Some(size)
+        || size > 128 * 1024 * 1024
+    {
+        return Err("The image is too large or could not be transferred.".into());
+    }
+    transfer.file.rewind().map_err(err)?;
+    let mut signature = [0; 8];
+    transfer.file.read_exact(&mut signature).map_err(err)?;
+    let (format, extensions): (_, &[_]) = match extension.as_str() {
+        "png" if signature == *b"\x89PNG\r\n\x1a\n" => ("PNG image", &["png"]),
+        "jpg" if signature.starts_with(&[0xff, 0xd8, 0xff]) => ("JPEG image", &["jpg", "jpeg"]),
+        _ => return Err("Choose a valid PNG or JPG image.".into()),
+    };
+    let Some(chosen) = AsyncFileDialog::new()
+        .set_parent(window)
+        .set_title("Export image")
+        .set_file_name(name.to_string_lossy())
+        .add_filter(format, extensions)
+        .save_file()
+        .await
+    else {
+        return Ok(Value::Null);
+    };
+    let mut output = chosen.path().to_owned();
+    let appended = output.extension().is_none();
+    if appended {
+        output.set_extension(&extension);
+    }
+    if !extensions.contains(&scene::extension(&output.to_string_lossy()).as_str()) {
+        return Err(format!("Use the .{extension} extension for this image."));
+    }
+    let source = transfer.path.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut source = File::open(source).map_err(err)?;
+        let parent = output.parent().ok_or("Invalid export folder.")?;
+        let mut file = tempfile::NamedTempFile::new_in(parent).map_err(err)?;
+        std::io::copy(&mut source, file.as_file_mut()).map_err(err)?;
+        file.as_file().sync_all().map_err(err)?;
+        if appended {
+            file.persist_noclobber(&output).map_err(err)?;
+        } else {
+            file.persist(&output).map_err(err)?;
+        }
+        Ok(json!(output))
+    })
+    .await
+    .map_err(err)?
 }
 
 // WebView2 can supply Explorer paths for dropped File objects. Virtual files
