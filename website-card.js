@@ -49,8 +49,9 @@ function createWebsiteCards({ api, setIcon, canInteract, isPinterestLink, isXPos
     button.append(arrow);
     button.addEventListener('click', () => api.openWebsite(item.path).catch(error => notify(String(error))));
     item.media.append(preview, button);
+    if (item.offlinePreview) showSnapshot(item, item.offlinePreview);
     if (canCapture && api.openWebsiteSession) bindInput(item);
-    return canCapture;
+    return Boolean(canCapture);
   }
 
   function showSnapshot(item, source) {
@@ -63,15 +64,36 @@ function createWebsiteCards({ api, setIcon, canInteract, isPinterestLink, isXPos
       preview.prepend(image);
     }
     image.src = source;
+    image.toggleAttribute('data-offline', source === item.offlinePreview);
     // Place the page over the logo/thumbnail and below the live canvas.
     preview.querySelector('i[data-icon="website"]')?.setAttribute('hidden', '');
     for (const thumbnail of preview.querySelectorAll('img:not(.website-snapshot)')) thumbnail.remove();
   }
 
   function visibility(item, visible) {
-    if (visible && !item.websiteAttempted) queue.add(item);
+    if (visible && !item.websiteAttempted && !item.offlinePreview) queue.add(item);
     else queue.delete(item);
     if (!visible && hovered === item) leave(item);
+  }
+
+  function offlineChanged(item) {
+    const snapshot = item.websitePreview.querySelector('.website-snapshot');
+    if (item.offlinePreview) {
+      queue.delete(item);
+      showSnapshot(item, item.offlinePreview);
+    } else if (snapshot?.hasAttribute('data-offline')) {
+      const current = item.websiteFrameURL || snapshots.get(item.path);
+      if (current) showSnapshot(item, current);
+      else {
+        snapshot.remove();
+        item.websitePreview.querySelector('i[data-icon="website"]').hidden = false;
+        if (api.captureWebsite && item.path.startsWith('https:') && !isPinterestLink(item.path) && !isXPostLink(item.path)) {
+          item.websiteAttempted = false;
+          queue.add(item);
+          void flush();
+        }
+      }
+    }
   }
 
   async function flush() {
@@ -81,7 +103,7 @@ function createWebsiteCards({ api, setIcon, canInteract, isPinterestLink, isXPos
       for (const item of queue) {
         if (document.hidden || hovered) break;
         queue.delete(item);
-        if (!item.node.isConnected || item.node.hidden || item.websiteAttempted) continue;
+        if (!item.node.isConnected || item.node.hidden || item.websiteAttempted || item.offlinePreview) continue;
         item.websiteAttempted = true;
         const preview = item.websitePreview;
         preview.setAttribute('aria-busy', 'true');
@@ -91,7 +113,7 @@ function createWebsiteCards({ api, setIcon, canInteract, isPinterestLink, isXPos
           snapshots.delete(item.path);
           snapshots.set(item.path, source);
           if (snapshots.size > 32) snapshots.delete(snapshots.keys().next().value);
-          if (item.node.isConnected && !item.websiteFrameURL && active?.item !== item) showSnapshot(item, source);
+          if (item.node.isConnected && !item.offlinePreview && !item.websiteFrameURL && active?.item !== item) showSnapshot(item, source);
         } catch {
           preview.title = 'Page preview unavailable';
         } finally {
@@ -331,5 +353,5 @@ function createWebsiteCards({ api, setIcon, canInteract, isPinterestLink, isXPos
     else void flush();
   });
   window.addEventListener('blur', () => { if (hovered) leave(hovered); });
-  return { mount, visibility, flush, remove };
+  return { mount, visibility, flush, remove, offlineChanged };
 }

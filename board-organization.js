@@ -23,7 +23,9 @@ function createBoardOrganization({ panel, layer, exitButton, view, getItems, get
     const before = history();
     sections = sections.filter(section => section.id !== id);
     for (const item of getItems()) {
-      if (item.sectionId === id) item.sectionId = undefined;
+      if (item.sectionId !== id) continue;
+      item.sectionId = undefined;
+      item.node.toggleAttribute('data-locked', item.locked === true);
     }
     if (getSelectedSection() === id) select([]);
     changed(before);
@@ -190,7 +192,9 @@ function createBoardOrganization({ panel, layer, exitButton, view, getItems, get
       if (handle.textContent !== section.name) handle.textContent = section.name;
       const selected = selectedSection === section.id;
       marker.toggleAttribute('data-selected', selected);
+      marker.toggleAttribute('data-locked', section.locked === true);
       handle.setAttribute('aria-pressed', String(selected));
+      handle.title = section.locked ? 'Position locked · Double-click to rename' : 'Drag to move · Double-click to rename';
       renderColor(marker, sectionColorPreview?.id === section.id ? sectionColorPreview.color : section.color);
       if (section.box && !marker.querySelector('.section-edge')) {
         for (const edge of ['n', 'e', 's', 'w']) {
@@ -352,6 +356,8 @@ function createBoardOrganization({ panel, layer, exitButton, view, getItems, get
     hasSection: id => sections.some(section => section.id === id),
     hasFixedSections: () => sections.some(section => section.box),
     sectionBox: id => sectionById(id)?.box,
+    sectionLocked: id => Boolean(id && sectionById(id)?.locked),
+    setSectionLocked: (id, locked) => updateSection(id, { locked: locked || undefined }),
     updateBox: (id, box) => updateSection(id, { box }),
     createSection, editName, assignPosition, refreshMembers, selectSection, removeSection,
     cameraForSave: () => isolation?.camera || view,

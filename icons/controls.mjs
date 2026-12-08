@@ -1,6 +1,6 @@
 import {
   createElement, AlignCenter, AlignLeft, AlignRight, ArrowUpRight, Bold, Bug, Camera, ChevronDown, ChevronUp, Circle, CircleHelp, Clapperboard, Copy, Diamond, Download, Ellipsis, Eraser, Focus, FolderOpen,
-  BringToFront, Globe, Group, Highlighter, ImagePlus, Link2, Maximize, MessageSquarePlus, Minimize, Minus, Minimize2, Paintbrush, Palette, PanelTopClose, PanelTopOpen, Pause, Pencil, Pin, Pipette, Play, Plus, SendToBack,
+  BringToFront, Globe, Grid2X2, Group, Highlighter, ImagePlus, Link2, LockKeyhole, LockKeyholeOpen, Maximize, MessageSquarePlus, Minimize, Minus, Minimize2, Paintbrush, Palette, PanelTopClose, PanelTopOpen, Pause, Pencil, Pin, Pipette, Play, Plus, SendToBack, Tag,
   RectangleHorizontal, Repeat2, Replace, RotateCw, Save, Search, Shapes, ShieldCheck, SkipBack, Trash2, Type, Volume2, VolumeX, X,
   SquareLetterS, StepBack, StepForward, Triangle, Ungroup, ZoomIn, ZoomOut,
 } from 'lucide';
@@ -25,6 +25,7 @@ const controls = {
   'hide-interface': PanelTopClose, 'show-interface': PanelTopOpen,
   search: Search, up: ChevronUp,
   bug: Bug, group: Group, ungroup: Ungroup,
+  arrange: Grid2X2, tag: Tag, lock: LockKeyhole, unlock: LockKeyholeOpen,
   section: SquareLetterS,
   'layer-front': BringToFront, 'layer-back': SendToBack,
   'motion-review': Clapperboard,

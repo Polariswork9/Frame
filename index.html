@@ -16,6 +16,7 @@
   <script src="node_modules/nouislider/dist/nouislider.js" defer></script>
   <script src="icons/lucide.js" defer></script>
   <script src="board-search.js" defer></script>
+  <script src="reference-tools.js" defer></script>
   <script src="board-organization.js" defer></script>
   <script src="motion-review.js" defer></script>
   <script src="board-health.js" defer></script>
@@ -190,6 +191,10 @@
         <button class="ui-menu-item" id="export-selection" type="button" data-action="export-selection" hidden><i data-icon="download"></i>Export selection…</button>
         <button class="ui-menu-item" id="export-image-png" type="button" data-action="image-export-png" hidden><i data-icon="download"></i>Export as PNG…</button>
         <button class="ui-menu-item" id="export-image-jpg" type="button" data-action="image-export-jpg" hidden><i data-icon="download"></i>Export as JPG…</button>
+        <button class="ui-menu-item" id="arrange-selection" type="button" data-action="arrange-selection" aria-haspopup="dialog" hidden><i data-icon="arrange"></i>Arrange…</button>
+        <button class="ui-menu-item" id="tag-selection" type="button" data-action="tag-selection" aria-haspopup="dialog" hidden><i data-icon="tag"></i>Edit tags…</button>
+        <button class="ui-menu-item" id="lock-selection" type="button" data-action="lock-selection" hidden><i data-icon="lock"></i><span>Lock position</span></button>
+        <button class="ui-menu-item" id="offline-reference" type="button" data-action="offline-reference" hidden><i data-icon="download"></i><span>Save offline preview</span></button>
         <button class="ui-menu-item" id="group-selection" type="button" data-action="group" hidden><i data-icon="group"></i>Group <kbd class="ui-kbd menu-key" id="group-key">Ctrl G</kbd></button>
         <button class="ui-menu-item" id="ungroup-selection" type="button" data-action="ungroup" hidden><i data-icon="ungroup"></i>Ungroup <kbd class="ui-kbd menu-key" id="ungroup-key">Ctrl Shift G</kbd></button>
         <button class="ui-menu-item" type="button" data-action="layer-front"><i data-icon="layer-front"></i>Bring to front <kbd class="ui-kbd menu-key" id="layer-front-key">Ctrl Shift ]</kbd></button>
@@ -268,6 +273,7 @@
       </dl>
       <details data-health="missing"><summary data-title="Missing or unavailable files"></summary><ul></ul></details>
       <details data-health="online"><summary data-title="Online references requiring internet"></summary><ul></ul></details>
+      <details data-health="offline"><summary data-title="Saved offline previews"></summary><ul></ul></details>
       <details data-health="local"><summary data-title="Media included on save"></summary><ul></ul></details>
     </section>
     <footer><button class="ui-btn ui-btn--sm ui-btn--outline" type="button" data-action="show-recovery">Recovery copies</button></footer>
@@ -279,9 +285,15 @@
   </dialog>
   <dialog class="ui-dialog" id="board-search" aria-label="Find on canvas">
     <header>
-      <input id="board-search-query" class="ui-input" type="text" role="combobox" aria-label="Find on canvas" aria-controls="board-search-results" aria-expanded="false" aria-autocomplete="list" placeholder="Find on canvas…" autocomplete="off" spellcheck="false" autofocus>
-      <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" type="button" data-action="dialog-close" aria-label="Close search" title="Close search (Esc)"><i data-icon="close"></i></button>
+      <div class="ui-input-group"><i data-icon="search" aria-hidden="true"></i><input id="board-search-query" type="search" role="combobox" aria-label="Find on canvas" aria-controls="board-search-results" aria-expanded="false" aria-autocomplete="list" placeholder="Find on canvas…" autocomplete="off" spellcheck="false" autofocus></div>
+      <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" type="button" data-action="dialog-close" data-tip-side="bottom" aria-label="Close search" title="Close search (Esc)"><i data-icon="close"></i></button>
     </header>
+    <div id="reference-search-filters" role="group" aria-label="Reference filters">
+      <select class="ui-input ui-input--sm" data-filter="type" aria-label="Media type"><option value="">All types</option></select>
+      <select class="ui-input ui-input--sm" data-filter="section" aria-label="Section"><option value="">All sections</option></select>
+      <select class="ui-input ui-input--sm" data-filter="source" aria-label="Source"><option value="">All sources</option></select>
+      <select class="ui-input ui-input--sm" data-filter="tag" aria-label="Tag"><option value="">All tags</option></select>
+    </div>
     <ul id="board-search-results" role="listbox" aria-label="Matching references" hidden></ul>
     <footer class="search-footer">
       <span role="status"></span>
@@ -290,6 +302,25 @@
         <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" type="button" data-next aria-label="Next result" title="Next result (↓)"><i data-icon="chevron"></i></button>
       </div>
     </footer>
+  </dialog>
+  <dialog class="ui-dialog reference-dialog" id="reference-arrange-dialog" aria-labelledby="reference-arrange-title">
+    <form id="reference-arrange-form">
+      <header class="ui-dialog-header"><h2 class="ui-dialog-title" id="reference-arrange-title">Arrange selection</h2><button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" type="button" data-action="dialog-close" aria-label="Close arrange selection"><i data-icon="close"></i></button></header>
+      <label class="ui-field"><span class="ui-label">Layout</span><select class="ui-input" id="reference-layout" autofocus><option value="grid">Grid</option><option value="row">Row</option><option value="column">Column</option><option value="horizontal">Distribute horizontally</option><option value="vertical">Distribute vertically</option></select></label>
+      <label class="ui-field" id="reference-gap-field"><span class="ui-label">Spacing</span><span class="ui-input-group"><input type="number" id="reference-gap" min="0" max="512" step="1" value="24" required><span class="ui-input-group-text" aria-hidden="true">px</span></span></label>
+      <p class="ui-small ui-muted" id="reference-arrange-excluded" hidden>Locked references stay in place.</p>
+      <div class="editor-actions"><button class="ui-btn ui-btn--sm ui-btn--outline" type="button" data-action="dialog-close">Cancel</button><button class="ui-btn ui-btn--sm ui-btn--primary" type="submit">Arrange</button></div>
+    </form>
+  </dialog>
+  <dialog class="ui-dialog reference-dialog" id="reference-tag-dialog" aria-labelledby="reference-tag-title">
+    <form id="reference-tag-form">
+      <header class="ui-dialog-header"><h2 class="ui-dialog-title" id="reference-tag-title">Edit tags</h2><button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" type="button" data-action="dialog-close" aria-label="Close edit tags"><i data-icon="close"></i></button></header>
+      <label class="ui-field"><span class="ui-label">Action</span><select class="ui-input" id="reference-tag-action"><option value="add">Add tags</option><option value="remove">Remove tags</option></select></label>
+      <label class="ui-field"><span class="ui-label">Tags</span><input class="ui-input" id="reference-tags" placeholder="Lighting, fabric" aria-describedby="reference-tag-hint" required autofocus><span class="ui-small ui-muted" id="reference-tag-hint">Separate tags with commas.</span></label>
+      <div id="reference-existing-tags" role="group" aria-label="Tags on selected references" hidden></div>
+      <p class="ui-small" id="reference-tag-error" role="alert" hidden></p>
+      <div class="editor-actions"><button class="ui-btn ui-btn--sm ui-btn--outline" type="button" data-action="dialog-close">Cancel</button><button class="ui-btn ui-btn--sm ui-btn--primary" type="submit">Apply</button></div>
+    </form>
   </dialog>
   <dialog class="ui-dialog" id="editor" aria-labelledby="editor-title">
     <form id="editor-form">

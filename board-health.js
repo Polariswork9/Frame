@@ -31,6 +31,7 @@ function createBoardHealth(dialog, { inspect, getPath, snapshot, formatSize }) {
         report.querySelector('#health-saved-size').textContent = data.archiveBytes == null ? '—' : formatSize(data.archiveBytes);
         fillList('local', data.local, entry => entry.path + ' · ' + formatSize(entry.bytes));
         fillList('online', data.online, value => value);
+        fillList('offline', data.offline || [], entry => entry.path + ' · ' + formatSize(entry.bytes));
         fillList('missing', data.missing, entry => entry.path + ' · ' + entry.reason);
         report.querySelector('[data-health="missing"]').open = Boolean(data.missing.length);
         report.hidden = false;

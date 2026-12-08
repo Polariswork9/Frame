@@ -133,6 +133,7 @@ pub(crate) fn health(data: &Value, allowed: &HashSet<PathBuf>) -> Result<Value, 
     let mut inspected = HashSet::new();
     let mut local = Vec::new();
     let mut online = Vec::new();
+    let mut offline = Vec::new();
     let mut missing = Vec::new();
     let mut bytes = 0_u64;
     for element in elements {
@@ -140,8 +141,15 @@ pub(crate) fn health(data: &Value, allowed: &HashSet<PathBuf>) -> Result<Value, 
             continue;
         }
         let path = element["path"].as_str().unwrap_or_default();
+        let preview = scene::offline_preview(&element["offlinePreview"]);
+        if let Some(preview) = preview {
+            bytes = bytes.saturating_add(preview.len() as u64);
+            offline.push(serde_json::json!({"path": path, "bytes": preview.len()}));
+        }
         if scene::web_url(path).is_some() {
-            online.push(path);
+            if preview.is_none() || element["type"] != "image" {
+                online.push(path);
+            }
             continue;
         }
         if path.starts_with("data:image/") {
@@ -174,7 +182,7 @@ pub(crate) fn health(data: &Value, allowed: &HashSet<PathBuf>) -> Result<Value, 
         }
     }
     Ok(
-        serde_json::json!({ "local":local, "online":online, "missing":missing, "estimatedBytes":bytes }),
+        serde_json::json!({ "local":local, "online":online, "offline":offline, "missing":missing, "estimatedBytes":bytes }),
     )
 }
 
@@ -337,6 +345,46 @@ mod tests {
         let reopened = crate::scene::items(&manifest, Some(&unpacked)).unwrap();
         assert_eq!(reopened[0].0["sourceUrl"], original);
         assert!(reopened[1].0.get("sourceUrl").is_none());
+    }
+
+    #[test]
+    fn package_preserves_reference_metadata_and_offline_previews() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("References.frame");
+        let section_id = "4ea0ea22-6bb3-46e4-8813-a10000000001";
+        let source_image = "https://example.org/study.png";
+        let source_website = "https://example.org/study";
+        let preview = "data:image/webp;base64,UklGRjgAAABXRUJQVlA4ICwAAACwAQCdASoQAAkAAUAmJaACdLoABGaAAP7vdtfxbSOhU6v/npn9bfx/4yAAAA==";
+        let legacy = "https://example.org/legacy.png";
+        let allowed = HashSet::new();
+        save(
+            &path,
+            json!({"elements":[
+                {"type":"image","path":source_image,"sourceUrl":source_website,
+                 "offlinePreview":preview,"tags":["  Color   study ","color study","Warm"],
+                 "locked":true,"sectionId":section_id},
+                {"type":"website","path":source_website,"offlinePreview":preview},
+                {"type":"image","path":legacy}
+            ],"sections":[{"id":section_id,"name":"Studies","locked":true}]}),
+            &allowed,
+        )
+        .unwrap();
+
+        let (manifest, unpacked) = open(&path, folder.path()).unwrap();
+        let reopened = scene::items(&manifest, unpacked.as_deref()).unwrap();
+        assert_eq!(reopened[0].0["sourceUrl"], source_website);
+        assert_eq!(reopened[0].0["offlinePreview"], preview);
+        assert_eq!(reopened[0].0["tags"], json!(["Color study", "Warm"]));
+        assert_eq!(reopened[0].0["locked"], true);
+        assert_eq!(reopened[0].0["sectionId"], section_id);
+        assert_eq!(reopened[1].0["offlinePreview"], preview);
+        assert!(reopened[2].0.get("offlinePreview").is_none());
+        assert_eq!(scene::board_organization(&manifest, "sections")[0]["locked"], true);
+        let details = health(&manifest, &allowed).unwrap();
+        assert_eq!(details["offline"].as_array().unwrap().len(), 2);
+        assert_eq!(details["online"], json!([source_website, legacy]));
+        assert_eq!(details["estimatedBytes"], preview.len() * 2);
+        assert!(scene::offline_preview(&json!("data:image/webp;base64,====")).is_none());
     }
 
     #[test]

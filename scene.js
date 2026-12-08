@@ -93,9 +93,14 @@ function readScene(data, directory) {
     if (!media) return [];
     const loopPairs = loopRanges(item.loopPairs);
     const sourceUrl = webURL(item.sourceUrl)?.href;
+    const offlinePreview = typeof item.offlinePreview === 'string' && item.offlinePreview.length <= 1024 * 1024 &&
+      /^data:image\/webp;base64,[A-Za-z0-9+/]+={0,2}$/.test(item.offlinePreview) ? item.offlinePreview : undefined;
     return [{
       ...media,
       ...(sourceUrl && { sourceUrl }),
+      ...(item.locked === true && { locked: true }),
+      ...(offlinePreview && { offlinePreview }),
+      ...(Array.isArray(item.tags) && { tags: item.tags.filter(tag => typeof tag === 'string') }),
       x: Number.isFinite(item.x) ? item.x : 0,
       y: Number.isFinite(item.y) ? item.y : 0,
       width: Number.isFinite(item.width) && item.width > 0 ? item.width : null,
@@ -122,6 +127,8 @@ function readScene(data, directory) {
       translateY: Number.isFinite(data.translate?.translateY) ? data.translate.translateY : 0,
     },
     elements,
+    sections: Array.isArray(data.sections) ? data.sections : [],
+    savedViews: Array.isArray(data.savedViews) ? data.savedViews : [],
     skipped: data.elements.length - elements.length,
   };
 }

@@ -12,6 +12,17 @@ fn hex_color(value: &Value) -> Option<&str> {
     })
 }
 
+pub(crate) fn offline_preview(value: &Value) -> Option<&str> {
+    let url = value.as_str()?;
+    let payload = url.strip_prefix("data:image/webp;base64,")?;
+    let code = payload.trim_end_matches('=');
+    (url.len() <= 1024 * 1024
+        && !code.is_empty()
+        && payload.len() - code.len() <= 2
+        && code.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/')))
+        .then_some(url)
+}
+
 pub fn board_organization(data: &Value, key: &str) -> Vec<Value> {
     let Some(entries) = data[key].as_array() else {
         return Vec::new();
@@ -34,6 +45,9 @@ pub fn board_organization(data: &Value, key: &str) -> Vec<Value> {
                 let mut section = json!({ "id": id, "name": name });
                 if let Some(color) = hex_color(&entry["color"]) {
                     section["color"] = json!(color);
+                }
+                if entry["locked"].as_bool() == Some(true) {
+                    section["locked"] = json!(true);
                 }
                 if let (Some(x), Some(y), Some(width), Some(height)) = (
                     entry["box"]["x"].as_f64(),
@@ -381,7 +395,13 @@ pub fn items(
             let mut result = if let Some(media) = &media {
                 json!(media)
             } else {
-                entry.clone()
+                let mut drawing = entry.clone();
+                if let Some(fields) = drawing.as_object_mut() {
+                    for field in ["tags", "locked", "offlinePreview"] {
+                        fields.remove(field);
+                    }
+                }
+                drawing
             };
             if kind == Some("website") && !has_provider {
                 if let Some(name) = entry["name"].as_str().filter(|name| !name.is_empty()) {
@@ -397,6 +417,22 @@ pub fn items(
             }
             if let Some(url) = entry["sourceUrl"].as_str().and_then(web_url) {
                 result["sourceUrl"] = json!(url.as_str());
+            }
+            if entry["locked"].as_bool() == Some(true) {
+                result["locked"] = json!(true);
+            }
+            if let Some(values) = entry["tags"].as_array() {
+                let mut seen = std::collections::HashSet::new();
+                let tags: Vec<_> = values.iter().filter_map(Value::as_str).filter_map(|value| {
+                    let tag: String = value.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(40).collect();
+                    (!tag.is_empty() && seen.insert(tag.to_lowercase())).then_some(tag)
+                }).take(20).collect();
+                if !tags.is_empty() { result["tags"] = json!(tags); }
+            }
+            if matches!(kind, Some("image" | "website" | "video" | "webvideo" | "youtube" | "tiktok")) {
+                if let Some(preview) = offline_preview(&entry["offlinePreview"]) {
+                    result["offlinePreview"] = json!(preview);
+                }
             }
             if matches!(kind, Some("text" | "drawing")) {
                 for field in ["textColor", "noteFill"] {

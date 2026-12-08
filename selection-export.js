@@ -205,7 +205,7 @@ async function exportCardSource(item, captureVideo, test) {
     if (isExportable(item.media, test)) return item.media;
   }
   if (['video', 'youtube', 'webvideo', 'tiktok'].includes(item.type)) {
-    const still = item.node.querySelector('.native-video-still');
+    const still = item.node.querySelector('.native-video-still, .offline-video-poster:not([hidden])');
     if (isExportable(still, test)) return still;
     try { return await captureVideo(item); } catch { /* Try the card's poster. */ }
     if (isExportable(item.poster, test)) return item.poster;

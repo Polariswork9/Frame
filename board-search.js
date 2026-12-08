@@ -17,15 +17,15 @@ function searchExcerpt(text, terms) {
   return (start ? '…' : '') + line.slice(start, start + 140) + (start + 140 < line.length ? '…' : '');
 }
 
-function findCanvasMatches(items, query, formatTime) {
-  const terms = query.split(/\s+/);
+function findCanvasMatches(items, query, formatTime, sectionNames, getSource) {
+  const terms = query ? query.split(/\s+/) : [];
   const matches = [];
   for (const item of items) {
     const label = searchItemLabels[item.type] || 'Reference';
-    const source = item.path || '';
-    const title = item.type === 'text' ? source.trim() || label : item.name || label;
+    const source = getSource(item) || item.path || '';
+    const title = item.type === 'text' ? String(item.path || '').trim() || label : item.name || label;
     const titleKey = normalizeSearchText(title);
-    const fields = item.type === 'text' ? titleKey : titleKey + ' ' + normalizeSearchText(source);
+    const fields = normalizeSearchText([title, item.type === 'text' ? '' : source, sectionNames.get(item.sectionId), ...(item.tags || [])].join(' '));
     if (terms.every(term => fields.includes(term))) {
       const rank = titleKey === query ? 0 : terms.every(term => titleKey.includes(term)) ? 1 : 2;
       matches.push({ item, title, label, detail: item.type === 'text' ? '' : source, rank });
@@ -42,24 +42,49 @@ function findCanvasMatches(items, query, formatTime) {
   return matches.sort((a, b) => a.rank - b.rank);
 }
 
-function createBoardSearch(dialog, { getItems, formatTime, onJump }) {
+function createBoardSearch(dialog, { getItems, getSections, getSource, formatTime, onJump }) {
   const input = dialog.querySelector('input');
   const list = dialog.querySelector('[role="listbox"]');
   const status = dialog.querySelector('[role="status"]');
   const actions = dialog.querySelector('.search-navigation');
   const previous = actions.querySelector('[data-previous]');
   const next = actions.querySelector('[data-next]');
+  const filters = Object.fromEntries([...dialog.querySelectorAll('[data-filter]')].map(field => [field.dataset.filter, field]));
   const pageSize = 6;
   let matches = [];
   let terms = [];
   let active = 0;
+  let sectionNames = new Map();
+  const typeOf = item => searchItemLabels[item.type] || 'Reference';
+  const sourceOf = item => {
+    const source = getSource(item);
+    return source ? new URL(source).hostname.replace(/^www\./, '') :
+      ['text', 'drawing'].includes(item.type) ? 'Canvas' : item.path?.startsWith('data:') ? 'Clipboard' : 'Local files';
+  };
+
+  function refreshOptions() {
+    const items = getItems();
+    sectionNames = new Map(getSections().map(({ id, name }) => [id, name]));
+    const options = {
+      type: new Map(items.map(item => [typeOf(item), typeOf(item)])),
+      section: new Map([['unsectioned', 'Unsectioned'], ...sectionNames]),
+      source: new Map(items.map(item => [sourceOf(item), sourceOf(item)])),
+      tag: new Map(items.flatMap(item => (item.tags || []).map(tag => [tag.toLowerCase(), tag]))),
+    };
+    for (const [key, field] of Object.entries(filters)) {
+      const selected = field.value;
+      const sorted = [...options[key]].sort((a, b) => a[1].localeCompare(b[1]));
+      field.replaceChildren(field.options[0], ...sorted.map(([value, label]) => new Option(label, value)));
+      field.value = options[key].has(selected) ? selected : '';
+    }
+  }
 
   function render() {
     list.hidden = !matches.length;
     actions.hidden = matches.length < 2;
     input.setAttribute('aria-expanded', String(Boolean(matches.length)));
     const summary = matches.length ? (active + 1) + ' of ' + matches.length :
-      terms.length ? 'No matches on this board' : 'Search names, sources and notes';
+      terms.length || Object.values(filters).some(field => field.value) ? 'No matching references' : 'Search or filter references';
     if (status.textContent !== summary) status.textContent = summary;
     const start = Math.floor(active / pageSize) * pageSize;
     const rows = matches.slice(start, start + pageSize).map(({ title, label, detail }, index) => {
@@ -101,7 +126,11 @@ function createBoardSearch(dialog, { getItems, formatTime, onJump }) {
     const current = keepSelection ? matches[active] : null;
     const query = normalizeSearchText(input.value.trim());
     terms = query ? query.split(/\s+/) : [];
-    matches = terms.length ? findCanvasMatches(getItems(), query, formatTime) : [];
+    const { type, section, source, tag } = Object.fromEntries(Object.entries(filters).map(([key, field]) => [key, field.value]));
+    const filtered = terms.length || type || section || source || tag ? getItems().filter(item =>
+      (!type || typeOf(item) === type) && (!section || (item.sectionId || 'unsectioned') === section) &&
+      (!source || sourceOf(item) === source) && (!tag || item.tags?.some(value => value.toLowerCase() === tag))) : [];
+    matches = findCanvasMatches(filtered, query, formatTime, sectionNames, getSource);
     active = current ? Math.max(0, matches.findIndex(result => result.item === current.item && result.note === current.note)) : 0;
     render();
   }
@@ -123,10 +152,12 @@ function createBoardSearch(dialog, { getItems, formatTime, onJump }) {
 
   input.addEventListener('input', event => { if (!event.isComposing) refresh(); });
   input.addEventListener('compositionend', () => refresh());
+  for (const field of Object.values(filters)) field.addEventListener('change', () => refresh());
   input.addEventListener('keydown', event => {
-    if (event.isComposing || !['ArrowUp', 'ArrowDown', 'Enter'].includes(event.key)) return;
+    if (event.isComposing || !['ArrowUp', 'ArrowDown', 'Enter', 'Escape'].includes(event.key)) return;
     event.preventDefault();
-    if (event.key === 'Enter') jump(active);
+    if (event.key === 'Escape') dialog.close();
+    else if (event.key === 'Enter') jump(active);
     else move(event.key === 'ArrowUp' ? -1 : 1);
   });
   list.addEventListener('click', event => {
@@ -139,16 +170,18 @@ function createBoardSearch(dialog, { getItems, formatTime, onJump }) {
   return {
     open() {
       if (!dialog.open) dialog.showModal();
+      refreshOptions();
       refresh(true);
       input.focus();
       input.select();
     },
     refresh() {
-      if (dialog.open) refresh(true);
+      if (dialog.open) { refreshOptions(); refresh(true); }
     },
     reset() {
       if (dialog.open) dialog.close();
       input.value = '';
+      for (const field of Object.values(filters)) field.value = '';
       matches = [];
       active = 0;
     },

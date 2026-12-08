@@ -578,6 +578,20 @@ fn popup(window: &WebviewWindow, state: &Runtime, value: &Value) -> Result<(), S
         if options["exportSelection"].as_bool() == Some(true) {
             menu = menu.text("export-selection", "Export selection…");
         }
+        if options["canArrange"].as_bool() == Some(true) {
+            menu = menu.text("arrange-selection", "Arrange…");
+        }
+        if options["selected"].as_bool() == Some(true) {
+            menu = menu.text("tag-selection", "Edit tags…");
+        }
+        if options["canLock"].as_bool() == Some(true) {
+            let label = if options["unlockSelection"].as_bool() == Some(true) { "Unlock position" } else { "Lock position" };
+            menu = menu.text("lock-selection", label);
+        }
+        if options["offlineAvailable"].as_bool() == Some(true) {
+            let label = if options["offlineSaved"].as_bool() == Some(true) { "Remove offline preview" } else { "Save offline preview" };
+            menu = menu.text("context-offline-reference", label);
+        }
         if options["image"].as_bool() == Some(true) {
             menu = menu.text("palette", "Extract color palette…").item(
                 &SubmenuBuilder::new(window, "Export image")

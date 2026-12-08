@@ -73,6 +73,7 @@ let space = false;
 let busy = false;
 let capturingFrame = false;
 let exportingImage = false;
+let savingOfflinePreview = false;
 let editingNote;
 let previewItem;
 let resumeInlinePreview = false;
@@ -87,7 +88,8 @@ const setIcon = frameIcons.mount;
 const websiteCards = createWebsiteCards({ api, setIcon, isPinterestLink, isXPostLink, notify: toast,
   canInteract: () => tool === 'select' && !space && !gesture && !document.hidden && !document.querySelector('dialog[open], .status-menu:popover-open'),
 });
-const boardSearch = createBoardSearch(searchDialog, { getItems: () => items, formatTime: timeLabel, onJump: jumpToSearchResult });
+const boardSearch = createBoardSearch(searchDialog, { getItems: () => items, getSections: () => organization.getData().sections,
+  getSource: originalReferenceLink, formatTime: timeLabel, onJump: jumpToSearchResult });
 const organizer = element('organizer');
 const organization = createBoardOrganization({
   panel: organizer, layer: element('section-layer'), exitButton: element('exit-isolation'),
@@ -164,7 +166,10 @@ function refreshStatus() {
   element('dirty').hidden = revision === savedRevision;
   const drawingHint = { pen: 'Draw on the canvas', marker: 'Highlight on the canvas', eraser: 'Drag over drawings to erase',
     shape: 'Drag to draw a ' + shape, note: 'Click the canvas to add a note', section: 'Drag to draw a section' }[tool];
-  element('board-status').textContent = drawingHint || (selectedSection ? 'Section selected' : selected.size ? selected.size + ' selected' :
+  const movable = [...selected].filter(item => !isPositionLocked(item));
+  const lockedCount = selected.size - movable.length;
+  element('board-status').textContent = drawingHint || (selectedSection ? organization.sectionLocked(selectedSection) ? 'Section locked' : 'Section selected' :
+    selected.size ? selected.size + ' selected' + (lockedCount ? ` · ${lockedCount} locked` : '') :
     items.length ? items.length + (items.length === 1 ? ' reference' : ' references') : '');
   element('selection-delete-label').textContent = selectedSection ? 'Delete section' : 'Delete selection';
   element('selection-actions').hidden = !selected.size;
@@ -186,6 +191,17 @@ function refreshStatus() {
     element(id).hidden = !api.exportImage || single?.type !== 'image';
   }
   element('export-selection').hidden = !api.exportImage || !selected.size;
+  element('arrange-selection').hidden = movable.length < 2 || Boolean(selectedSection);
+  element('tag-selection').hidden = !selected.size;
+  const offlineButton = element('offline-reference');
+  offlineButton.hidden = !canSaveOfflinePreview(single);
+  offlineButton.disabled = savingOfflinePreview;
+  offlineButton.querySelector('span').textContent = single?.offlinePreview ? 'Remove offline preview' : 'Save offline preview';
+  const lockButton = element('lock-selection');
+  lockButton.hidden = !canTogglePositionLock();
+  const unlock = unlocksPosition();
+  lockButton.querySelector('span').textContent = unlock ? 'Unlock position' : 'Lock position';
+  setIcon(lockButton.querySelector('i'), unlock ? 'unlock' : 'lock');
   element('replace-selection').hidden = !single;
   element('repeat-selection').hidden = !lastRepeatableEdit?.accepts(single);
   element('group-selection').hidden = !canGroup(selected);
@@ -345,7 +361,9 @@ function restoreHistory(from, to) {
       addItem(data, undefined, data.id);
       continue;
     }
+    const previousOffline = item.offlinePreview;
     Object.assign(item, data);
+    if (previousOffline !== item.offlinePreview) refreshOfflinePreview(item);
     if (item.type === 'text') {
       item.media.textContent = item.path;
       renderNoteColors(item);
@@ -428,6 +446,123 @@ function moveSelectionLayer(toFront) {
   });
   changed(before);
 }
+
+function isPositionLocked(item) {
+  return item.locked === true || organization.sectionLocked(item.sectionId);
+}
+
+function eligibleCardLocks() {
+  return [...selected].filter(item => !organization.sectionLocked(item.sectionId));
+}
+
+function canTogglePositionLock() {
+  return Boolean(selectedSection) || eligibleCardLocks().length > 0;
+}
+
+function unlocksPosition() {
+  if (selectedSection) return organization.sectionLocked(selectedSection);
+  const cards = eligibleCardLocks();
+  return cards.length > 0 && cards.every(item => item.locked === true);
+}
+
+function refreshPositionLocks() {
+  for (const item of items) item.node.toggleAttribute('data-locked', isPositionLocked(item));
+  renderSelectionFrame();
+}
+
+function togglePositionLock() {
+  if (gesture || !canTogglePositionLock()) return;
+  const before = historyState();
+  const locked = !unlocksPosition();
+  if (selectedSection) organization.setSectionLocked(selectedSection, locked);
+  else for (const item of eligibleCardLocks()) item.locked = locked || undefined;
+  refreshPositionLocks();
+  changed(before);
+}
+
+function openArrangeDialog() {
+  const count = [...selected].filter(item => !isPositionLocked(item)).length;
+  if (selectedSection || count < 2) return;
+  const layout = element('reference-layout');
+  for (const name of ['horizontal', 'vertical']) layout.querySelector(`[value="${name}"]`).disabled = count < 3;
+  if (layout.selectedOptions[0]?.disabled) layout.value = 'grid';
+  element('reference-arrange-excluded').hidden = count === selected.size;
+  syncArrangementSpacing();
+  element('reference-arrange-dialog').showModal();
+}
+
+function syncArrangementSpacing() {
+  const distribute = ['horizontal', 'vertical'].includes(element('reference-layout').value);
+  element('reference-gap').disabled = distribute;
+  element('reference-gap-field').hidden = distribute;
+}
+
+element('reference-layout').addEventListener('change', syncArrangementSpacing);
+element('reference-arrange-form').addEventListener('submit', event => {
+  event.preventDefault();
+  const mode = element('reference-layout').value;
+  const cards = [...selected].filter(item => !isPositionLocked(item));
+  const minimum = ['horizontal', 'vertical'].includes(mode) ? 3 : 2;
+  if (selectedSection || cards.length < minimum) return;
+  const positions = arrangedReferencePositions(cards, mode, element('reference-gap').valueAsNumber)
+    .filter(({ item, x, y }) => item.x !== x || item.y !== y);
+  if (positions.length) {
+    const before = historyState();
+    for (const { item, x, y } of positions) {
+      Object.assign(item, { x, y });
+      organization.assignPosition(item);
+      renderItem(item);
+    }
+    changed(before);
+  }
+  element('reference-arrange-dialog').close();
+});
+
+function openReferenceTags() {
+  if (!selected.size) return;
+  const tags = normalizeReferenceTags([...selected].flatMap(item => item.tags || []));
+  const existing = element('reference-existing-tags');
+  existing.replaceChildren(...tags.map(tag => {
+    const chip = document.createElement('span');
+    chip.className = 'ui-chip';
+    chip.textContent = tag;
+    return chip;
+  }));
+  existing.hidden = !tags.length;
+  element('reference-tags').value = '';
+  element('reference-tag-action').value = 'add';
+  element('reference-tag-error').hidden = true;
+  element('reference-tag-dialog').showModal();
+}
+
+element('reference-tag-form').addEventListener('submit', event => {
+  event.preventDefault();
+  const tags = normalizeReferenceTags(element('reference-tags').value.split(','));
+  const error = element('reference-tag-error');
+  if (!tags.length) {
+    error.textContent = 'Enter at least one tag.';
+    error.hidden = false;
+    return;
+  }
+  const removing = element('reference-tag-action').value === 'remove';
+  const keys = new Set(tags.map(tag => tag.toLowerCase()));
+  const changes = [...selected].map(item => {
+    const current = item.tags || [];
+    const next = removing ? current.filter(tag => !keys.has(tag.toLowerCase())) : normalizeReferenceTags([...current, ...tags]);
+    return { item, next, changed: next.length !== current.length };
+  });
+  if (changes.some(({ next }) => next.length > referenceTagLimit)) {
+    error.textContent = `Use up to ${referenceTagLimit} tags per reference.`;
+    error.hidden = false;
+    return;
+  }
+  if (changes.some(change => change.changed)) {
+    const before = historyState();
+    for (const { item, next, changed: updated } of changes) if (updated) item.tags = next;
+    changed(before);
+  }
+  element('reference-tag-dialog').close();
+});
 
 function setTool(next) {
   if (next !== 'select' && orbitItem) setModelOrbit(null);
@@ -793,6 +928,7 @@ function boundsOf(group) {
 function renderSelectionFrame() {
   selectionFrame.hidden = selected.size < 2;
   if (selectionFrame.hidden) return;
+  selectionFrame.toggleAttribute('data-locked', [...selected].some(isPositionLocked));
   const { left, top, right, bottom } = boundsOf(selected);
   selectionFrame.style.transform = `translate(${left}px, ${top}px)`;
   selectionFrame.style.width = right - left + 'px';
@@ -910,6 +1046,7 @@ function jumpToSearchResult({ item, note }) {
 }
 
 function renderItem(item) {
+  item.node.toggleAttribute('data-locked', isPositionLocked(item));
   item.node.style.transform = 'translate(' + item.x + 'px,' + item.y + 'px)';
   item.node.style.width = item.width + 'px';
   if (item.sectionId) organization.invalidate();
@@ -1027,8 +1164,9 @@ function showMediaError(item, detail) {
   const context = document.createElement('small');
   context.textContent = detail || item.name;
   error.replaceChildren(title, context);
-  const sourceLabel = api.openWebsite && (isPinterestLink(item.path) ? 'Open Pin' : isXPostLink(item.path) ? 'Open on X' : '');
-  const hasPoster = (sourceLabel || usesVideoCanvas(item)) && item.poster?.naturalWidth;
+  const sourceLabel = api.openWebsite && (isPinterestLink(item.path) ? 'Open Pin' : isXPostLink(item.path) ? 'Open on X' :
+    item.offlinePreview && originalReferenceLink(item) ? 'Open original in browser' : '');
+  const hasPoster = item.offlinePreview || (sourceLabel || usesVideoCanvas(item)) && item.poster?.naturalWidth;
   if (usesVideoCanvas(item)) {
     clearTimeout(item.videoLoadingTimer);
     item.videoLoading.remove();
@@ -1038,11 +1176,11 @@ function showMediaError(item, detail) {
     open.className = 'ui-btn ui-btn--sm ui-btn--outline button preview-button';
     open.textContent = sourceLabel || 'Open video page';
     open.addEventListener('click', () => {
-      if (sourceLabel) api.openWebsite(item.path).catch(err => toast(String(err)));
+      if (sourceLabel) api.openWebsite(originalReferenceLink(item)).catch(err => toast(String(err)));
       else showVideoPreview(item);
     });
     if (hasPoster) {
-      item.poster.hidden = false;
+      if (item.poster) item.poster.hidden = false;
       error.classList.add('poster-error');
       open.title = detail || open.textContent;
       error.replaceChildren();
@@ -1052,6 +1190,7 @@ function showMediaError(item, detail) {
     error.append(fileOpenButton(item));
   }
   item.media.hidden = true;
+  if (item.offlineImage) syncOfflineVideoPoster(item);
   if (item.soundButton) item.soundButton.hidden = true;
   item.node.prepend(error);
 }
@@ -1108,7 +1247,7 @@ api.onTikTokPreview?.(({ state, message }) => {
 });
 
 function initialMediaSize(item, width, height) {
-  if (!item.autoSize || !width || !height) return;
+  if (!item.autoSize || !width || !height || isPositionLocked(item)) return;
   if (deferSelectionMediaSize(item, initialMediaSize, width, height)) return;
   const factor = Math.min(item.maxWidth / width, item.maxHeight / height, 1);
   const nextWidth = Math.max(1, width * factor);
@@ -1128,6 +1267,7 @@ function applyVideoSize(item, width, height) {
   if (deferSelectionMediaSize(item, applyVideoSize, width, height)) return;
   item.videoWidth = width;
   item.videoHeight = height;
+  if (isPositionLocked(item)) return;
   if (item.autoSize) {
     initialMediaSize(item, width, height);
     return;
@@ -1208,7 +1348,7 @@ function scheduleWebVideoPreviews() {
 
 function needsIdleWebVideo(item) {
   const poster = item.poster;
-  return !item.videoHasFrame && !item.videoPreviewDeferred &&
+  return !item.offlinePreview && !item.videoHasFrame && !item.videoPreviewDeferred &&
     (!poster || poster.complete && !poster.naturalWidth);
 }
 
@@ -1389,6 +1529,7 @@ function releaseNativeVideos() {
     media.pause();
     media.removeAttribute('src');
     media.load();
+    syncOfflineVideoPoster(item);
   }
   if (nativeVideoReleases.size) nativeVideoReleaseBatch = setTimeout(releaseNativeVideos, 32);
 }
@@ -1493,6 +1634,7 @@ function failVideoCanvas(item, message) {
       canvas.getContext('2d').drawImage(bitmap, 0, 0);
       const firstFrame = !item.videoHasFrame;
       item.videoHasFrame = true;
+      syncOfflineVideoPoster(item);
       if (item.poster) item.poster.hidden = true;
       clearTimeout(item.videoLoadTimeout);
       clearTimeout(item.videoLoadingTimer);
@@ -1519,6 +1661,9 @@ function addItem(data, position, id = ++nextID) {
   const item = {
     ...data,
     id,
+    tags: normalizeReferenceTags(data.tags).slice(0, referenceTagLimit),
+    locked: data.locked === true,
+    offlinePreview: validOfflinePreview(data.offlinePreview) ? data.offlinePreview : undefined,
     sectionId: organization.hasSection(data.sectionId) ? data.sectionId : undefined,
     width: data.width || ({ text: 240, tiktok: 216, website: 400 }[data.type] || 320),
     height: data.height || ({ text: 126, tiktok: 384, audio: 116, file: 126, model: 220, website: 225 }[data.type] || 180),
@@ -1637,8 +1782,13 @@ function addItem(data, position, id = ++nextID) {
     media.allow = 'autoplay; encrypted-media';
     attachPlayer(item).catch(() => showMediaError(item, item.name + ' player could not start.'));
   } else {
-    media.addEventListener('error', () => showMediaError(item, /^https?:/.test(item.path) ?
-      'This media link could not be loaded.' : item.name));
+    media.addEventListener('error', () => {
+      if (item.type === 'image' && item.offlinePreview && media.getAttribute('src') === item.offlinePreview && item.src) {
+        media.src = item.src;
+        return;
+      }
+      showMediaError(item, /^https?:/.test(item.path) ? 'This media link could not be loaded.' : item.name);
+    });
     if (item.type === 'image') {
       media.alt = item.name;
       media.draggable = false;
@@ -1649,7 +1799,7 @@ function addItem(data, position, id = ++nextID) {
         if (item.autoSize) initialMediaSize(item, media.naturalWidth, media.naturalHeight);
         else renderItem(item);
       });
-      media.src = item.src;
+      media.src = item.offlinePreview || item.src;
     } else {
       item.localVideo = !/^https?:\/\//i.test(item.path);
       if (api.importImage && item.localVideo) media.crossOrigin = 'anonymous';
@@ -1671,6 +1821,7 @@ function addItem(data, position, id = ++nextID) {
       });
       const clearStill = () => {
         if (!media.seeking && media.readyState >= 2 && item.resumeVideoAt === undefined) discardNativeVideoStill(item);
+        syncOfflineVideoPoster(item);
       };
       media.addEventListener('loadeddata', clearStill);
       media.addEventListener('seeked', clearStill);
@@ -1713,6 +1864,7 @@ function addItem(data, position, id = ++nextID) {
   }
   if (item.type === 'image') renderImagePalette(item);
   if (isVideo(item)) {
+    refreshOfflinePreview(item);
     const overlay = document.createElement('div');
     overlay.className = 'video-overlay';
     node.append(overlay);
@@ -1745,11 +1897,13 @@ function addItem(data, position, id = ++nextID) {
 }
 function referenceSnapshot(item) {
   const { type, path, x, y, width, height, points, stroke, lineWidth, opacity, shape, fill, outline,
-    loopPairs, activeLoopPair, loopEnabled, videoNotes, textColor, textSize, noteFill, textBold, textAlign, shapeLabel, palette, groupId, sourceUrl } = item;
+    loopPairs, activeLoopPair, loopEnabled, videoNotes, textColor, textSize, noteFill, textBold, textAlign, shapeLabel, palette, groupId, sourceUrl,
+    tags, locked, offlinePreview } = item;
   const sourcedMedia = type === 'image' ? isPinterestLink(path) :
     isVideo(item) && (isPinterestLink(path) || isXPostLink(path));
   return { type, path, x, y, width, height, points, stroke, lineWidth, opacity, shape, fill, outline,
-    loopPairs, activeLoopPair, loopEnabled, videoNotes, textColor, textSize, noteFill, textBold, textAlign, shapeLabel, palette, groupId, sourceUrl, sectionId: item.sectionId,
+    loopPairs, activeLoopPair, loopEnabled, videoNotes, textColor, textSize, noteFill, textBold, textAlign, shapeLabel, palette, groupId, sourceUrl,
+    tags: tags?.length ? tags : undefined, locked: locked === true || undefined, offlinePreview, sectionId: item.sectionId,
     ...(type === 'website' && { name: item.name, thumbnail: item.thumbnail }),
     ...(sourcedMedia && { name: item.name, src: item.src, thumbnail: item.thumbnail }) };
 }
@@ -2293,12 +2447,15 @@ board.addEventListener('pointerdown', event => {
   } else if (tool === 'eraser') {
     kind = 'erase';
   } else if (sectionId) {
-    kind = sectionEdge ? 'section-resize' : 'section-move';
     organization.selectSection(sectionId);
+    if (organization.sectionLocked(sectionId)) { event.preventDefault(); return; }
+    kind = sectionEdge ? 'section-resize' : 'section-move';
   } else if (selectionCorner && selected.size > 1) {
+    if ([...selected].some(isPositionLocked)) return;
     kind = 'resize-selection';
     if (selectedSection) setSelection(selected);
   } else if (item && (corner || edge) && selected.size === 1) {
+    if (isPositionLocked(item)) return;
     kind = 'resize';
   } else if (item) {
     kind = 'move';
@@ -2309,8 +2466,8 @@ board.addEventListener('pointerdown', event => {
     kind = 'marquee';
     if (!additive) setSelection([]);
   }
-  const positions = ['move', 'resize', 'resize-selection', 'section-move'].includes(kind)
-    ? Array.from(selected, item => ({ item, x: item.x, y: item.y, width: item.width, height: item.height,
+  const positions = ['move', 'resize', 'resize-selection', 'section-move'].includes(kind) && !(kind === 'move' && isPositionLocked(item))
+    ? [...selected].filter(entry => !isPositionLocked(entry)).map(item => ({ item, x: item.x, y: item.y, width: item.width, height: item.height,
       textSize: item.textSize, autoSize: item.autoSize }))
     : [];
   gesture = {
@@ -2320,8 +2477,10 @@ board.addEventListener('pointerdown', event => {
     before: ['move', 'resize', 'resize-selection', 'erase', 'section-move', 'section-resize'].includes(kind) ? historyState() : null,
   };
   if (kind === 'move' || kind === 'section-move') {
-    gesture.snapBounds = boundsOf(gesture.sectionBox ? [gesture.sectionBox] : positions);
-    gesture.candidates = snapCandidates();
+    if (gesture.sectionBox || positions.length) {
+      gesture.snapBounds = boundsOf(gesture.sectionBox ? [gesture.sectionBox] : positions);
+      gesture.candidates = snapCandidates();
+    } else gesture.before = null;
   }
   if (kind === 'resize-selection') {
     const { left, top, right, bottom } = boundsOf(positions);
@@ -2371,7 +2530,7 @@ board.addEventListener('pointermove', event => {
   } else if (gesture.kind === 'section-draw') {
     showMarquee(gesture.start, point);
   } else if (gesture.kind === 'move' || gesture.kind === 'section-move') {
-    moveSelection(dx / view.scale, dy / view.scale, event.altKey);
+    if (gesture.snapBounds) moveSelection(dx / view.scale, dy / view.scale, event.altKey);
   } else if (gesture.kind === 'section-resize') {
     resizeSection(dx / view.scale, dy / view.scale);
   } else if (gesture.kind === 'resize-selection') {
@@ -2496,8 +2655,14 @@ function finishGesture(event) {
     }
     if (resized.length) changed(completed.before);
   } else if (completed.moved && completed.before) {
-    if (completed.kind === 'move') completed.positions.forEach(({ item }) => organization.assignPosition(item));
-    if (completed.kind === 'section-resize') organization.refreshMembers(completed.sectionId);
+    if (completed.kind === 'move') completed.positions.forEach(({ item }) => {
+      organization.assignPosition(item);
+      item.node.toggleAttribute('data-locked', isPositionLocked(item));
+    });
+    if (completed.kind === 'section-resize' || completed.kind === 'section-move') {
+      organization.refreshMembers(completed.sectionId);
+      refreshPositionLocks();
+    }
     if (completed.kind === 'resize') {
       const { item, width, height } = completed.positions[0];
       if (item.width === width && item.height === height) return;
@@ -2570,6 +2735,9 @@ board.addEventListener('contextmenu', event => {
     replace: Boolean(single),
     video: isVideo(single), snapshot: canCaptureFrame(single), note: single?.type === 'text',
     image: single?.type === 'image', compress: canCompress(single), exportSelection: Boolean(api.exportImage && selected.size),
+    canArrange: !selectedSection && [...selected].filter(item => !isPositionLocked(item)).length > 1,
+    canLock: canTogglePositionLock(), unlockSelection: unlocksPosition(),
+    offlineAvailable: canSaveOfflinePreview(contextReference), offlineSaved: Boolean(contextReference?.offlinePreview),
     openOriginal: Boolean(api.openWebsite && originalReferenceLink(contextReference)),
   });
 });
@@ -2787,7 +2955,7 @@ async function exportImage(item, format) {
   if (item?.type !== 'image' || !api.exportImage || exportingImage) return;
   exportingImage = true;
   try {
-    const src = new URL(item.src, document.baseURI);
+    const src = new URL(item.src || item.offlinePreview, document.baseURI);
     const matching = format === 'png' ? /\.png$/i : /\.jpe?g$/i;
     let blob;
     if (matching.test(src.pathname)) {
@@ -2811,7 +2979,11 @@ async function exportImage(item, format) {
         blob = await encodeImage(image, image.naturalWidth, image.naturalHeight, format);
       } catch (error) {
         if (image === item.media) throw error;
-        throw new Error('This image host restricts export. Add the original image file to export it.');
+        if (!item.offlinePreview || item.media.getAttribute('src') !== item.offlinePreview) {
+          throw new Error('This image host restricts export. Add the original image file to export it.');
+        }
+        await item.media.decode();
+        blob = await encodeImage(item.media, item.media.naturalWidth, item.media.naturalHeight, format);
       }
     }
     if (blob.size > 128 * 1024 * 1024) throw new Error('The image is too large to export.');
@@ -4279,6 +4451,11 @@ async function run(action, value) {
       case 'paste': await pasteReferences(); break;
       case 'duplicate': cloneGroup(items.filter(item => selected.has(item)), 24); break;
       case 'group': groupSelection(); break;
+      case 'arrange-selection': openArrangeDialog(); break;
+      case 'tag-selection': openReferenceTags(); break;
+      case 'lock-selection': togglePositionLock(); break;
+      case 'offline-reference': await toggleOfflinePreview(single); break;
+      case 'context-offline-reference': await toggleOfflinePreview(contextReference); break;
       case 'ungroup': ungroupSelection(); break;
       case 'layer-front': case 'layer-back':
         if (!gesture) moveSelectionLayer(action === 'layer-front');
@@ -4567,6 +4744,85 @@ function referenceWebLink(value) {
 function originalReferenceLink(item) {
   if (!item || item.type === 'text' || item.type === 'drawing') return null;
   return referenceWebLink(item.sourceUrl) || referenceWebLink(item.path);
+}
+
+function canSaveOfflinePreview(item) {
+  return Boolean(originalReferenceLink(item) && (item.type === 'image' || item.type === 'website' || isVideo(item)));
+}
+
+function syncOfflineVideoPoster(item) {
+  if (!item.offlineImage) return;
+  item.offlineImage.hidden = !item.videoFailed && (item.videoHasFrame ||
+    item.media instanceof HTMLVideoElement && item.media.readyState >= 2 && item.media.hasAttribute('src'));
+}
+
+function refreshOfflinePreview(item) {
+  if (item.type === 'website') {
+    websiteCards.offlineChanged(item);
+  } else if (item.type === 'image') {
+    const source = item.offlinePreview || item.src;
+    if (source && item.media.getAttribute('src') !== source) {
+      item.node.querySelector('.error-panel')?.remove();
+      item.media.hidden = false;
+      item.media.src = source;
+    }
+  } else if (isVideo(item)) {
+    if (!item.offlinePreview) {
+      item.offlineImage?.remove();
+      item.offlineImage = undefined;
+      if (item.videoFailed) showMediaError(item, item.videoError);
+      return;
+    }
+    if (!item.offlineImage) {
+      item.offlineImage = new Image();
+      item.offlineImage.alt = '';
+      item.offlineImage.className = 'offline-video-poster';
+      item.media.after(item.offlineImage);
+    }
+    item.offlineImage.src = item.offlinePreview;
+    syncOfflineVideoPoster(item);
+    if (item.videoFailed) showMediaError(item, item.videoError);
+  }
+}
+
+async function toggleOfflinePreview(item) {
+  if (!canSaveOfflinePreview(item) || savingOfflinePreview || !items.includes(item)) return;
+  if (item.offlinePreview) {
+    const before = historyState();
+    item.offlinePreview = undefined;
+    refreshOfflinePreview(item);
+    changed(before);
+    toast('Offline preview removed');
+    return;
+  }
+  savingOfflinePreview = true;
+  refreshStatus();
+  const loading = 'Saving offline preview…';
+  toast(loading, 0);
+  let source;
+  try {
+    const probe = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+    source = await exportCardSource(item, selectionVideoFrame, probe);
+    if (!source && item.type === 'website' && api.captureWebsite && item.path.startsWith('https:')) {
+      const image = new Image();
+      image.src = 'data:image/jpeg;base64,' + await api.captureWebsite(item.path);
+      await image.decode();
+      source = image;
+    }
+    if (!source) throw new Error('No preview is available to save. Open the reference and try again once it loads.');
+    const preview = await encodeOfflinePreview(source);
+    if (!items.includes(item)) return;
+    const before = historyState();
+    item.offlinePreview = preview;
+    refreshOfflinePreview(item);
+    changed(before);
+    toast('Offline preview saved · Save the board to share it');
+  } finally {
+    if (source instanceof ImageBitmap) source.close();
+    if (element('toast').textContent === loading) element('toast').hidden = true;
+    savingOfflinePreview = false;
+    refreshStatus();
+  }
 }
 
 function droppedLinks(transfer) {
