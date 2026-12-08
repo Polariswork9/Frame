@@ -199,9 +199,21 @@ i[data-icon] > svg.lucide { display: block; width: var(--frame-icon-size); heigh
 .mixed-card { height: 100%; overflow: hidden; display: grid; align-content: start; gap: var(--ui-space-1); padding: var(--ui-pad); }
 .mixed-card strong, .mixed-card small { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mixed-card small { color: var(--ui-fg-muted); font-size: var(--ui-text-xs); }
-.website-card { grid-template-rows: minmax(0, 1fr) auto auto auto; }
-.website-preview { display: grid; place-items: center; min-height: 0; background: var(--ui-ink-soft); border-radius: var(--ui-radius-sm); color: var(--ui-fg-muted); overflow: hidden; }
-.website-preview img { width: 100%; height: 100%; object-fit: cover; }
+.website-card { grid-template-rows: minmax(0, 1fr) auto; gap: 0; padding: 0; }
+.website-toolbar {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--ui-space-2);
+  padding: var(--ui-space-1) var(--ui-space-2); border-block-start: 1px solid var(--ui-border);
+}
+.website-label { min-width: 0; }
+.website-toolbar button { flex: none; }
+.website-preview { position: relative; display: grid; place-items: center; min-height: 0; background: var(--ui-ink-soft); color: var(--ui-fg-muted); overflow: hidden; }
+.website-preview img { position: absolute; inset: 0; object-fit: cover; }
+.website-preview img.website-snapshot { object-fit: contain; }
+.website-preview[aria-busy="true"]::after {
+  content: 'Loading preview…'; position: absolute; inset-block-end: var(--ui-space-1); inset-inline-start: var(--ui-space-1);
+  padding: var(--ui-space-1) var(--ui-space-2); border-radius: var(--ui-radius-sm);
+  color: var(--ui-fg); background: var(--ui-surface); font-size: var(--ui-text-xs);
+}
 .website-preview i { display: inline-flex; }
 .website-preview svg { width: 28px; height: 28px; }
 .audio-card { padding: var(--ui-pad-sm); }
@@ -288,6 +300,7 @@ i[data-icon] > svg.lucide { display: block; width: var(--frame-icon-size); heigh
 .mixed-card button { justify-self: start; }
 .mixed-card pre { white-space: pre-wrap; overflow-wrap: anywhere; overflow: hidden; color: var(--ui-fg-muted); font: var(--ui-text-xs)/1.4 var(--ui-font-mono); margin: 0; }
 #palette-swatches { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--ui-space-2); margin-top: var(--ui-space-3); }
+#palette-dialog footer { display: flex; justify-content: flex-end; margin-top: var(--ui-space-2); }
 .palette-swatch { display: grid; gap: var(--ui-space-2); height: auto; padding: var(--ui-space-2); }
 .palette-swatch span { height: var(--ui-h-md); background: var(--swatch); border-radius: var(--ui-radius-sm); border: 1px solid var(--ui-border); }
 .image-palette {
@@ -339,6 +352,8 @@ body.canvas-only { grid-template-rows: minmax(0, 1fr); }
 .resize-sw { inset-block-end: 0; inset-inline-start: 0; transform: translate(-67%, 67%); cursor: nesw-resize; }
 .resize-se { inset-block-end: 0; inset-inline-end: 0; transform: translate(67%, 67%); cursor: nwse-resize; }
 #marquee { position: absolute; pointer-events: none; border: 1px solid var(--ui-primary); background: color-mix(in oklab, var(--ui-primary) 12%, transparent); }
+#snap-guides { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
+#snap-guides span { position: absolute; background: var(--ui-primary); }
 #ink-preview { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 #drop-target { position: absolute; inset: var(--ui-space-3); display: flex; gap: var(--ui-space-2); align-items: center; justify-content: center; border: 2px dashed var(--ui-ink); border-radius: var(--ui-radius-lg); background: var(--ui-bg); color: var(--ui-fg); font-size: var(--ui-text-md); pointer-events: none; }
 #toast { position: absolute; inset-block-end: var(--ui-space-4); inset-inline-start: var(--ui-space-4); z-index: 2; max-width: calc(100% - var(--ui-space-8)); pointer-events: none; }

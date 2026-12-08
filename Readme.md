@@ -7,13 +7,14 @@ Frame là bảng tham chiếu đa phương tiện cho Windows, chạy trên Rust
 - Kéo thả tệp, kéo liên kết từ trình duyệt, dán bằng **Ctrl+V** hoặc chọn **Link**. Video công khai có thể phát trực tiếp trên canvas khi trang cho phép xem trước. Frame lấy tỷ lệ từ khung hình nguồn.
 - Dán link Pinterest hoặc kéo Pin công khai từ trình duyệt để thêm ảnh và video được Pinterest cung cấp cho xem trước. Menu chuột phải có **Open Pin on Pinterest** để mở nguồn.
 - Dán link bài đăng X hoặc kéo link từ trình duyệt. Với bài công khai có video, Frame tự tạo thẻ video và giữ link nguồn trong menu **Open on X**.
-- **Link → Website card** thêm một thẻ với địa chỉ, tiêu đề và ảnh đại diện khi trang cung cấp. Bấm **Open website** để mở trang trong trình duyệt.
+- Dán URL trang web HTTPS hoặc chọn **Link → Website card** để Frame chụp phần đầu trang và hiện ngay trên thẻ. Nếu trang không tải được, thẻ hiện ảnh đại diện nếu có. Bấm **Open website** để mở và tương tác trong trình duyệt. Bản xem trước được tải lại khi mở board trong phiên khác.
 - Xem ảnh, GIF, APNG, WebP động và video trực tiếp. Thẻ media có góc bo nhẹ. TIFF và PSD có thể tạo ảnh xem trước.
-- Chọn ảnh rồi dùng **Palette**. Bộ màu hiện trên thẻ ảnh và được lưu cùng board. Bấm một màu để sao chép mã hex hoặc mở **Use palette colors** để đưa màu vào công cụ vẽ. Với ảnh online, máy chủ cần cho phép trình duyệt đọc pixel.
+- Chọn ảnh rồi dùng **Palette**. Frame lấy cả màu chủ đạo lẫn màu nhấn và lưu bộ màu cùng board. Bấm một màu để sao chép mã hex hoặc mở **Use palette colors** để dùng với công cụ vẽ. Bấm **Extract again** trong bảng màu để tính lại palette đã lưu. Với ảnh online, máy chủ cần cho phép trình duyệt đọc pixel.
 - Phát âm thanh ngay trên thẻ. Với mô hình glTF, GLB, OBJ, STL, PLY, FBX, 3MF hoặc USDZ tương thích, bấm **Orbit**, kéo để xoay và cuộn hoặc dùng nút zoom để phóng to mô hình. Bấm **Done** để quay về canvas.
 - Audio và video mặc định tắt tiếng. Video chạy khi rê chuột lên thẻ hoặc chọn riêng một video. Nút loa bật hoặc tắt âm thanh của từng thẻ.
 - PDF, bảng tính, phông chữ, lưu trữ, ảnh HEIC và Camera RAW hiện dưới dạng thẻ tệp. Thẻ văn bản, Markdown, CSV và mã nguồn có đoạn xem trước ngắn. **Open file** mở tệp trong ứng dụng mặc định.
 - Kéo từ vùng trống để quét chọn. Giữ **Shift** để chọn thêm. **Ctrl+D** nhân bản vùng chọn. **Ctrl+Z** hoàn tác, **Ctrl+Shift+Z** làm lại.
+- Khi kéo thẻ, cụm thẻ hoặc Section đến gần thẻ khác, Frame hít theo mép hoặc tâm và hiện đường căn. Giữ **Alt** trong lúc kéo để di chuyển tự do.
 - Nhấn **Ctrl+F** để tìm tên thẻ, tên file, URL, ghi chú và mốc video, có hoặc không dấu. Dùng **↑ / ↓** để duyệt và **Enter** để nhảy tới kết quả. Kết quả ghi chú video tạm dừng clip ở timestamp tương ứng.
 - Mở **Organize board** để gom các thẻ đang chọn thành một **Section** hoặc lưu vị trí và mức zoom trong **Saved views**. Kéo nhãn Section để di chuyển cả nhóm. Dùng **Ctrl+Shift+I** để chỉ hiện vùng chọn và **Esc** để khôi phục góc nhìn trước đó.
 - Chọn một hoặc hai clip rồi mở **Motion Review** để tua, đổi tốc độ phát và đặt loop. Với hai clip, tua từng clip và bấm **Set sync point** để căn chung hai mốc. Bước từng frame dùng timestamp của video cục bộ tương thích.

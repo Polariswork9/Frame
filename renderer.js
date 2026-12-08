@@ -6,6 +6,7 @@ const board = element('board');
 const world = element('world');
 const empty = element('empty');
 const marquee = element('marquee');
+const [verticalGuide, horizontalGuide] = element('snap-guides').children;
 const inkPreview = element('ink-preview');
 const boardName = element('board-name');
 const dialog = element('editor');
@@ -61,6 +62,9 @@ let toastTimer;
 let clipboardOffset = 0;
 let dragDepth = 0;
 const playerOrigin = api.getPlayerOrigin();
+const websitePreviewQueue = new Set();
+const websitePreviews = new Map();
+let capturingWebsite = false;
 const setIcon = frameIcons.mount;
 const boardSearch = createBoardSearch(searchDialog, { getItems: () => items, formatTime: timeLabel, onJump: jumpToSearchResult });
 const organizer = element('organizer');
@@ -95,6 +99,7 @@ const shortcutRows = [
   ['Erase strokes and shapes', 'E'],
   ['Select all', modName + ' A'],
   ['Add to selection', 'Shift + click / drag'],
+  ['Move without snapping', 'Alt + drag'],
   ['Copy / Paste references', modName + ' C / V'],
   ['Duplicate selection', modName + ' D'],
   ['Undo / Redo', modName + ' Z / ' + modName + ' Shift Z'],
@@ -576,6 +581,79 @@ function boundsOf(group) {
   }), { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity });
 }
 
+function snapCandidates() {
+  const margin = 8 / view.scale;
+  const min = worldPoint({ x: 0, y: 0 });
+  const max = worldPoint({ x: board.clientWidth, y: board.clientHeight });
+  return items.filter(item => !selected.has(item) && !item.node.hidden &&
+    item.x <= max.x + margin && item.x + item.width >= min.x - margin &&
+    item.y <= max.y + margin && item.y + item.height >= min.y - margin);
+}
+
+function nearestSnap(start, end, crossStart, crossEnd, candidates, horizontal) {
+  const anchors = [start, (start + end) / 2, end];
+  const tolerance = 7 / view.scale;
+  const reach = 96 / view.scale;
+  let best;
+  let distance = tolerance;
+  let crossGap = Infinity;
+  for (const card of candidates) {
+    const cardStart = horizontal ? card.x : card.y;
+    const cardSize = horizontal ? card.width : card.height;
+    const cardCrossStart = horizontal ? card.y : card.x;
+    const cardCrossEnd = cardCrossStart + (horizontal ? card.height : card.width);
+    const gap = Math.max(0, cardCrossStart - crossEnd, crossStart - cardCrossEnd);
+    if (gap > reach || cardStart > end + tolerance || cardStart + cardSize < start - tolerance) continue;
+    const targets = [cardStart, cardStart + cardSize / 2, cardStart + cardSize];
+    for (let source = 0; source < anchors.length; source++) {
+      // Centers align with centers, while edges may also meet an opposing edge.
+      for (let target = source === 1 ? 1 : 0; target < targets.length; target += 2) {
+        const offset = targets[target] - anchors[source];
+        const delta = Math.abs(offset);
+        if (delta > distance || (delta === distance && gap >= crossGap)) continue;
+        distance = delta;
+        crossGap = gap;
+        best = { offset, at: targets[target], crossStart: cardCrossStart, crossEnd: cardCrossEnd };
+      }
+    }
+  }
+  return best;
+}
+
+function showSnapGuide(line, match, start, end, vertical) {
+  line.hidden = !match;
+  if (!match) return;
+  const axisOrigin = vertical ? view.x : view.y;
+  const crossOrigin = vertical ? view.y : view.x;
+  const axis = Math.round(match.at * view.scale + axisOrigin);
+  const min = Math.round(Math.min(match.crossStart, start) * view.scale + crossOrigin) - 3;
+  const max = Math.round(Math.max(match.crossEnd, end) * view.scale + crossOrigin) + 3;
+  Object.assign(line.style, {
+    left: (vertical ? axis : min) + 'px', top: (vertical ? min : axis) + 'px',
+    width: (vertical ? 1 : max - min) + 'px', height: (vertical ? max - min : 1) + 'px',
+  });
+}
+
+function moveSelection(dx, dy, bypass) {
+  const { positions, snapBounds, candidates } = gesture;
+  const left = snapBounds.left + dx;
+  const right = snapBounds.right + dx;
+  const top = snapBounds.top + dy;
+  const bottom = snapBounds.bottom + dy;
+  const xSnap = bypass ? null : nearestSnap(left, right, top, bottom, candidates, true);
+  const ySnap = bypass ? null : nearestSnap(top, bottom, left, right, candidates, false);
+  const xAdjust = xSnap?.offset ?? 0;
+  const yAdjust = ySnap?.offset ?? 0;
+  for (const position of positions) {
+    position.item.autoSize = false;
+    position.item.x = position.x + dx + xAdjust;
+    position.item.y = position.y + dy + yAdjust;
+    renderItem(position.item);
+  }
+  showSnapGuide(verticalGuide, xSnap, top + yAdjust, bottom + yAdjust, true);
+  showSnapGuide(horizontalGuide, ySnap, left + xAdjust, right + xAdjust, false);
+}
+
 function fit(group = items.filter(item => !item.node.hidden)) {
   if (!group.length) {
     Object.assign(view, { x: 0, y: 0, scale: 1 });
@@ -892,6 +970,11 @@ const mediaObserver = new IntersectionObserver((entries, observer) => {
     const item = entry.target.reference;
     if (!item.node.isConnected) continue;
     const visible = entry.isIntersecting && entry.intersectionRatio > 0;
+    if (item.type === 'website') {
+      if (visible) websitePreviewQueue.add(item);
+      else websitePreviewQueue.delete(item);
+      continue;
+    }
     if (item.type === 'model') {
       if (visible) {
         observer.unobserve(item.node);
@@ -906,6 +989,7 @@ const mediaObserver = new IntersectionObserver((entries, observer) => {
     }
     syncVideoPlayback(item);
   }
+  void captureWebsitePreviews();
 }, { root: board });
 
 function setWebVideoVisibility(item, visible, active, playing) {
@@ -956,11 +1040,13 @@ function setWebVideoVisibility(item, visible, active, playing) {
 
 document.addEventListener('visibilitychange', () => {
   items.forEach(syncVideoPlayback);
+  void captureWebsitePreviews();
 });
 
 function removeReference(item) {
   if (orbitItem === item) setModelOrbit(null);
-  if (isVideo(item) || item.type === 'model') mediaObserver.unobserve(item.node);
+  if (isVideo(item) || item.type === 'model' || item.type === 'website') mediaObserver.unobserve(item.node);
+  websitePreviewQueue.delete(item);
   item.disposeMedia?.();
   if (isVideo(item)) {
     clearTimeout(item.videoCardSeekTimer);
@@ -1054,8 +1140,8 @@ function addItem(data, position, id = ++nextID) {
     ...data,
     id,
     sectionId: organization.hasSection(data.sectionId) ? data.sectionId : undefined,
-    width: data.width || (data.type === 'text' ? 240 : data.type === 'tiktok' ? 216 : 320),
-    height: data.height || ({ text: 126, tiktok: 384, audio: 116, file: 126, model: 220, website: 202 }[data.type] || 180),
+    width: data.width || ({ text: 240, tiktok: 216, website: 400 }[data.type] || 320),
+    height: data.height || ({ text: 126, tiktok: 384, audio: 116, file: 126, model: 220, website: 268 }[data.type] || 180),
     loopPairs: data.loopPairs || [[0, 100]],
     activeLoopPair: data.activeLoopPair || 0,
     loopEnabled: data.loopEnabled !== false,
@@ -1234,10 +1320,11 @@ function referenceSnapshot(item) {
 }
 
 function mountWebsite(item) {
-  const domain = new URL(item.path).hostname;
+  const url = new URL(item.path);
   item.media.className = 'ui-card mixed-card website-card';
   const preview = document.createElement('div');
   preview.className = 'website-preview';
+  item.websitePreview = preview;
   const icon = document.createElement('i');
   setIcon(icon, 'website');
   preview.append(icon);
@@ -1248,10 +1335,7 @@ function mountWebsite(item) {
     thumbnail.hidden = true;
     thumbnail.decoding = 'async';
     thumbnail.referrerPolicy = 'no-referrer';
-    thumbnail.addEventListener('load', () => {
-      thumbnail.hidden = false;
-      preview.replaceChildren(thumbnail);
-    }, { once: true });
+    thumbnail.addEventListener('load', () => { thumbnail.hidden = false; }, { once: true });
     preview.append(thumbnail);
     thumbnail.src = item.thumbnail;
     thumbnail.addEventListener('error', () => thumbnail.remove(), { once: true });
@@ -1259,12 +1343,56 @@ function mountWebsite(item) {
   const title = document.createElement('strong');
   title.textContent = title.title = item.name;
   const host = document.createElement('small');
-  host.textContent = host.title = domain;
+  host.textContent = host.title = url.hostname;
+  const label = document.createElement('div');
+  label.className = 'website-label';
+  label.append(title, host);
   const button = document.createElement('button');
-  button.className = 'ui-btn ui-btn--sm ui-btn--outline';
+  button.className = 'ui-btn ui-btn--sm ui-btn--ghost';
   button.textContent = isPinterestLink(item.path) ? 'Open Pin' : 'Open website';
   button.addEventListener('click', () => api.openWebsite(item.path).catch(error => toast(String(error))));
-  item.media.append(preview, title, host, button);
+  const toolbar = document.createElement('div');
+  toolbar.className = 'website-toolbar';
+  toolbar.append(label, button);
+  item.media.append(preview, toolbar);
+  if (api.captureWebsite && url.protocol === 'https:' && !isPinterestLink(item.path) && !isXPostLink(item.path)) {
+    mediaObserver.observe(item.node);
+  }
+}
+
+async function captureWebsitePreviews() {
+  if (!websitePreviewQueue.size || capturingWebsite || document.hidden) return;
+  capturingWebsite = true;
+  try {
+    while (websitePreviewQueue.size && !document.hidden) {
+      const item = [...selected].find(card => websitePreviewQueue.has(card)) ?? websitePreviewQueue.values().next().value;
+      websitePreviewQueue.delete(item);
+      if (!item.node.isConnected || item.node.hidden) continue;
+      mediaObserver.unobserve(item.node);
+      const preview = item.websitePreview;
+      preview.setAttribute('aria-busy', 'true');
+      try {
+        let source = websitePreviews.get(item.path);
+        if (!source) source = 'data:image/jpeg;base64,' + await api.captureWebsite(item.path);
+        websitePreviews.delete(item.path);
+        websitePreviews.set(item.path, source);
+        if (websitePreviews.size > 32) websitePreviews.delete(websitePreviews.keys().next().value);
+        if (!item.node.isConnected) continue;
+        const snapshot = document.createElement('img');
+        snapshot.alt = 'Preview of ' + item.name;
+        snapshot.className = 'website-snapshot';
+        snapshot.src = source;
+        await snapshot.decode();
+        preview.replaceChildren(snapshot);
+      } catch {
+        preview.title = 'Page preview unavailable';
+      } finally {
+        preview.removeAttribute('aria-busy');
+      }
+    }
+  } finally {
+    capturingWebsite = false;
+  }
 }
 function fileOpenButton(item) {
   const button = document.createElement('button');
@@ -1754,6 +1882,10 @@ board.addEventListener('pointerdown', event => {
     viewX: view.x, viewY: view.y, viewScale: view.scale, moved: false,
     before: ['move', 'resize', 'erase', 'section-move'].includes(kind) ? historyState() : null,
   };
+  if (kind === 'move' || kind === 'section-move') {
+    gesture.snapBounds = boundsOf(positions);
+    gesture.candidates = snapCandidates();
+  }
   if (kind === 'ink' || kind === 'shape') Object.assign(gesture, startDrawing(point));
   if (kind === 'erase') eraseBetween(point, point);
   board.setPointerCapture(event.pointerId);
@@ -1792,12 +1924,7 @@ board.addEventListener('pointermove', event => {
   } else if (gesture.kind === 'marquee') {
     updateMarquee(gesture.start, point, gesture.additive ? gesture.base : []);
   } else if (gesture.kind === 'move' || gesture.kind === 'section-move') {
-    for (const position of gesture.positions) {
-      position.item.autoSize = false;
-      position.item.x = position.x + dx / view.scale;
-      position.item.y = position.y + dy / view.scale;
-      renderItem(position.item);
-    }
+    moveSelection(dx / view.scale, dy / view.scale, event.altKey);
   } else {
     const { item, x, y, width, height } = gesture.positions[0];
     const left = gesture.corner.endsWith('w');
@@ -1824,6 +1951,7 @@ function finishGesture(event) {
   board.classList.remove('panning', 'zooming');
   marquee.hidden = true;
   inkPreview.hidden = true;
+  verticalGuide.hidden = horizontalGuide.hidden = true;
   if (completed.kind === 'ink' || completed.kind === 'shape') {
     if (event.type !== 'pointerup') return;
     const end = screenPoint(event);
@@ -2412,7 +2540,7 @@ function showLinkEditor() {
 async function palettePixels(item) {
   await item.media.decode();
   const canvas = document.createElement('canvas');
-  const scale = Math.min(1, 96 / Math.max(item.media.naturalWidth, item.media.naturalHeight));
+  const scale = Math.min(1, 192 / Math.max(item.media.naturalWidth, item.media.naturalHeight));
   canvas.width = Math.max(1, Math.round(item.media.naturalWidth * scale));
   canvas.height = Math.max(1, Math.round(item.media.naturalHeight * scale));
   const context = canvas.getContext('2d', { willReadFrequently: true });
@@ -2432,11 +2560,25 @@ async function palettePixels(item) {
   }
 }
 
+function paletteLab(color) {
+  const [r, g, b] = color.map(channel => {
+    const value = channel / 255;
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  });
+  const l = Math.cbrt(0.41222147 * r + 0.53633254 * g + 0.05144599 * b);
+  const m = Math.cbrt(0.21190350 * r + 0.68069955 * g + 0.10739696 * b);
+  const s = Math.cbrt(0.08830246 * r + 0.28171884 * g + 0.62997870 * b);
+  return [0.21045426 * l + 0.79361779 * m - 0.00407205 * s,
+    1.97799850 * l - 2.42859221 * m + 0.45059371 * s,
+    0.02590404 * l + 0.78277177 * m - 0.80867577 * s];
+}
+
 function paletteColors(pixels) {
   const bins = new Map();
+  let visible = 0;
   for (let offset = 0; offset < pixels.length; offset += 4) {
     if (pixels[offset + 3] < 96) continue;
-    const [r, g, b] = pixels.subarray(offset, offset + 3);
+    const r = pixels[offset], g = pixels[offset + 1], b = pixels[offset + 2];
     const key = (r >> 4) * 256 + (g >> 4) * 16 + (b >> 4);
     if (!bins.has(key)) bins.set(key, [0, 0, 0, 0]);
     const group = bins.get(key);
@@ -2444,16 +2586,49 @@ function paletteColors(pixels) {
     group[1] += g;
     group[2] += b;
     group[3]++;
+    visible++;
   }
-  const colors = [];
-  for (const [r, g, b, count] of [...bins.values()].sort((a, b) => b[3] - a[3])) {
+  const candidates = Array.from(bins.values(), ([r, g, b, count]) => {
     const color = [r, g, b].map(channel => Math.round(channel / count));
-    if (colors.some(existing => existing.reduce((distance, channel, index) =>
-      distance + (channel - color[index]) ** 2, 0) < 36 ** 2)) continue;
-    colors.push(color);
-    if (colors.length === 6) break;
+    const lab = paletteLab(color);
+    const chroma = Math.hypot(lab[1], lab[2]);
+    const hue = (Math.atan2(lab[2], lab[1]) * 180 / Math.PI + 360) % 360;
+    return { color, count, lab, chroma, hue };
+  }).sort((a, b) => b.count - a.count);
+  if (!candidates.length) return [];
+
+  // Pool nearby shades so a small but coherent accent can compete with a flat background.
+  const families = Array.from({ length: 24 }, () => ({ count: 0, sample: null, score: 0 }));
+  const hueDistance = (a, b) => Math.min(Math.abs(a - b), 360 - Math.abs(a - b));
+  for (const entry of candidates) {
+    if (entry.chroma < 0.087) continue;
+    const center = Math.round(entry.hue / 15);
+    const score = Math.cbrt(entry.count) * entry.chroma * (0.35 + entry.lab[0]) ** 2;
+    for (const neighbor of [-1, 0, 1]) {
+      const index = (center + neighbor + families.length) % families.length;
+      if (hueDistance(index * 15, entry.hue) > 20) continue;
+      const family = families[index];
+      family.count += entry.count;
+      if (score > family.score) Object.assign(family, { sample: entry, score });
+    }
   }
-  return colors.map(channels => '#' + channels.map(channel => channel.toString(16).padStart(2, '0')).join(''));
+  const colors = [candidates[0]];
+  const distinct = entry => colors.every(existing => existing.lab.reduce((distance, channel, index) =>
+    distance + (channel - entry.lab[index]) ** 2, 0) >= 0.085 ** 2);
+  const minimumCoverage = Math.max(4, visible * 0.003);
+  const accentHues = candidates[0].chroma >= 0.087 ? [candidates[0].hue] : [];
+  for (const { count, sample } of families.sort((a, b) => b.count - a.count)) {
+    if (count < minimumCoverage || accentHues.length >= 3) break;
+    if (!distinct(sample) || accentHues.some(hue => hueDistance(hue, sample.hue) < 24)) continue;
+    colors.push(sample);
+    accentHues.push(sample.hue);
+  }
+  for (const entry of candidates) {
+    if (colors.length === 6) break;
+    if (distinct(entry)) colors.push(entry);
+  }
+  return colors.sort((a, b) => b.count - a.count).map(({ color }) =>
+    '#' + color.map(channel => channel.toString(16).padStart(2, '0')).join(''));
 }
 
 function renderImagePalette(item) {
@@ -2500,6 +2675,17 @@ function showPaletteOptions(item) {
   const swatches = element('palette-swatches');
   swatches.replaceChildren();
   element('palette-status').hidden = true;
+  const refresh = element('palette-refresh');
+  refresh.disabled = false;
+  const refreshPalette = async () => {
+    refresh.disabled = true;
+    try {
+      if (await extractPalette(item) && modal.open && refresh.onclick === refreshPalette) showPaletteOptions(item);
+    } finally {
+      if (refresh.onclick === refreshPalette) refresh.disabled = false;
+    }
+  };
+  refresh.onclick = refreshPalette;
   for (const color of item.palette) {
     const button = document.createElement('button');
     button.type = 'button';
@@ -2512,11 +2698,14 @@ function showPaletteOptions(item) {
     button.append(sample, hex);
     swatches.append(button);
   }
-  modal.showModal();
+  if (!modal.open) modal.showModal();
 }
 
-async function showPalette(item) {
-  if (item.palette?.length) return showPaletteOptions(item);
+function showPalette(item) {
+  return item.palette?.length ? showPaletteOptions(item) : extractPalette(item);
+}
+
+async function extractPalette(item) {
   if (item.extractingPalette) return;
   item.extractingPalette = true;
   toast('Extracting image colors…', 0);
@@ -2524,11 +2713,14 @@ async function showPalette(item) {
     const colors = paletteColors(await palettePixels(item));
     if (!item.node.isConnected) return;
     if (!colors.length) throw new Error('The image has no visible colors.');
-    const before = historyState();
-    item.palette = colors;
-    renderImagePalette(item);
-    changed(before);
+    if (colors.join() !== item.palette?.join()) {
+      const before = historyState();
+      item.palette = colors;
+      renderImagePalette(item);
+      changed(before);
+    }
     toast('Palette extracted');
+    return true;
   } catch (error) {
     toast(error.message || String(error));
   } finally {

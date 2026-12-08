@@ -54,6 +54,7 @@
       <div class="empty-hint"><kbd class="ui-kbd" id="paste-key">Ctrl V</kbd> Paste files or links</div>
     </div>
     <div id="marquee" hidden></div>
+    <div id="snap-guides" aria-hidden="true"><span hidden></span><span hidden></span></div>
     <canvas id="ink-preview" hidden></canvas>
     <div id="drop-target" hidden><i data-icon="plus"></i>Drop to add to your board</div>
     <div id="toast" class="ui-toast" role="status" hidden></div>
@@ -270,6 +271,7 @@
     </select></label>
     <p id="palette-status" role="status" hidden></p>
     <div id="palette-swatches"></div>
+    <footer><button class="ui-btn ui-btn--sm ui-btn--ghost" id="palette-refresh" type="button">Extract again</button></footer>
   </dialog>
   <dialog class="ui-dialog" id="compression-dialog" aria-labelledby="compression-title">
     <form id="compression-form">

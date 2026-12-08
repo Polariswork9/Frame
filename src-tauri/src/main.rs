@@ -7,6 +7,8 @@ mod recovery;
 mod scene;
 mod transfers;
 mod web_video;
+#[cfg(windows)]
+mod website_preview;
 mod x_video;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -44,6 +46,13 @@ struct Runtime {
 fn err(error: impl std::fmt::Display) -> String {
     error.to_string()
 }
+
+fn close_previews(app: &AppHandle) {
+    web_video::close_all(app);
+    #[cfg(windows)]
+    website_preview::close_all(app);
+}
+
 fn input<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or_default()
 }
@@ -675,7 +684,7 @@ async fn frame_request(
                             let _ = tauri::async_runtime::spawn_blocking(move || recovery.close())
                                 .await;
                         }
-                        web_video::close_all(app);
+                        close_previews(app);
                         window.close().map_err(err)?;
                     }
                     return Ok(Value::Null);
@@ -797,6 +806,15 @@ async fn frame_request(
         "resolve-link" => Ok(json!(
             resolve_link(state, input(&payload, "link"), payload["hint"].as_str()).await?
         )),
+        #[cfg(windows)]
+        "website-preview" => {
+            if state.closing.load(Ordering::Relaxed) {
+                return Err("The Frame canvas is closing.".into());
+            }
+            Ok(json!(
+                website_preview::capture(app, input(&payload, "link")).await?
+            ))
+        }
         "open-website" => {
             let url = web_url(input(&payload, "link")).ok_or("Enter a valid website URL.")?;
             open::that_detached(url.as_str()).map_err(err)?;
@@ -931,8 +949,9 @@ fn main() {
                         api.prevent_close();
                         let _ = window.emit("frame-command", json!({"command":"close"}));
                     } else {
+                        state.closing.store(true, Ordering::Relaxed);
                         let app = window.app_handle().clone();
-                        std::thread::spawn(move || web_video::close_all(&app));
+                        std::thread::spawn(move || close_previews(&app));
                     }
                 }
                 WindowEvent::Resized(_) => {

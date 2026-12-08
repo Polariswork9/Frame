@@ -93,6 +93,7 @@
       return result;
     },
     resolveLink: (link, hint) => call('resolve-link', { link, hint }),
+    captureWebsite: link => request('website-preview', { link }),
     openWebsite: link => request('open-website', { link }),
     beginCompression: (name, source) => request('transfer-begin', { name, source }),
     writeMediaChunk,
