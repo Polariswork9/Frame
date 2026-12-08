@@ -6,6 +6,7 @@ Frame là bảng tham chiếu đa phương tiện cho Windows, chạy trên Rust
 
 - Kéo thả tệp, kéo liên kết từ trình duyệt, dán bằng **Ctrl+V** hoặc chọn **Link**. Video công khai có thể phát trực tiếp trên canvas khi trang cho phép xem trước. Frame lấy tỷ lệ từ khung hình nguồn.
 - Dán link Pinterest hoặc kéo Pin công khai từ trình duyệt để thêm ảnh và video được Pinterest cung cấp cho xem trước. Menu chuột phải có **Open Pin on Pinterest** để mở nguồn.
+- Dán link bài đăng X hoặc kéo link từ trình duyệt. Với bài công khai có video, Frame tự tạo thẻ video và giữ link nguồn trong menu **Open on X**.
 - **Link → Website card** thêm một thẻ với địa chỉ, tiêu đề và ảnh đại diện khi trang cung cấp. Bấm **Open website** để mở trang trong trình duyệt.
 - Xem ảnh, GIF, APNG, WebP động và video trực tiếp. Thẻ media có góc bo nhẹ. TIFF và PSD có thể tạo ảnh xem trước.
 - Chọn ảnh rồi dùng **Extract color palette**. Bộ màu hiện trên thẻ ảnh và được lưu cùng board. Bấm một màu để sao chép mã hex hoặc mở **Use palette colors** để đưa màu vào công cụ vẽ. Với ảnh online, máy chủ cần cho phép trình duyệt đọc pixel.

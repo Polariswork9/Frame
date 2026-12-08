@@ -6,6 +6,7 @@ mod pinterest;
 mod scene;
 mod transfers;
 mod web_video;
+mod x_video;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use rfd::{AsyncFileDialog, AsyncMessageDialog, MessageButtons, MessageDialogResult, MessageLevel};
@@ -245,6 +246,9 @@ async fn resolve_link(
     if pinterest::is_pin_link(&url) {
         return Ok(Some(pinterest::resolve(&state.client, url, hint).await));
     }
+    if let Some(post) = x_video::Post::parse(&url) {
+        return Ok(Some(x_video::resolve(&state.client, post, hint).await));
+    }
     if hint == Some("webvideo") {
         if let Some(media) =
             describe(url.as_str(), None, None).filter(|media| media.kind == "video")
@@ -324,7 +328,8 @@ async fn resolve_link(
                     };
                     bytes.extend_from_slice(&chunk[..chunk.len().min(MAX_HTML - bytes.len())]);
                 }
-                let metadata = website_metadata(&String::from_utf8_lossy(&bytes));
+                let document = scraper::Html::parse_document(&String::from_utf8_lossy(&bytes));
+                let metadata = website_metadata(&document);
                 if hint != Some("website") && metadata.video {
                     return Ok(describe(original.as_str(), Some("webvideo"), None));
                 }
@@ -350,6 +355,9 @@ async fn resolve_link(
             break;
         };
         url = next;
+        if let Some(post) = x_video::Post::parse(&url) {
+            return Ok(Some(x_video::resolve(&state.client, post, hint).await));
+        }
         if let Some(media) = describe(url.as_str(), None, None).filter(|_| hint != Some("website"))
         {
             if media.src.is_some() {
@@ -375,10 +383,9 @@ struct WebsiteMetadata {
     video: bool,
 }
 
-fn website_metadata(source: &str) -> WebsiteMetadata {
-    use scraper::{Html, Selector};
+fn website_metadata(document: &scraper::Html) -> WebsiteMetadata {
+    use scraper::Selector;
 
-    let document = Html::parse_document(source);
     let first = |selector| document.select(&Selector::parse(selector).unwrap()).next();
     let meta = |selector| {
         first(selector)
@@ -410,21 +417,32 @@ fn website_metadata(source: &str) -> WebsiteMetadata {
 #[cfg(test)]
 mod tests {
     use super::website_metadata;
+    use scraper::Html;
 
     #[test]
     fn detects_video_metadata_and_reads_website_details() {
-        let website = website_metadata(
+        let website = website_metadata(&Html::parse_document(
             r#"
             <title>  Research &amp; Design </title>
             <meta property="og:image" content="/card.png">
             <meta property="og:video" content="">
         "#,
-        );
+        ));
         assert_eq!(website.title.as_deref(), Some("Research & Design"));
         assert_eq!(website.thumbnail.as_deref(), Some("/card.png"));
         assert!(!website.video);
-        assert!(website_metadata(r#"<video><source src="/clip.mp4"></video>"#).video);
-        assert!(website_metadata(r#"<meta property="og:type" content="video.other">"#).video);
+        assert!(
+            website_metadata(&Html::parse_document(
+                r#"<video><source src="/clip.mp4"></video>"#
+            ))
+            .video
+        );
+        assert!(
+            website_metadata(&Html::parse_document(
+                r#"<meta property="og:type" content="video.other">"#
+            ))
+            .video
+        );
     }
 }
 
@@ -504,6 +522,9 @@ fn popup(window: &WebviewWindow, state: &Runtime, value: &Value) -> Result<(), S
         if options["pinterest"].as_bool() == Some(true) {
             menu = menu.text("open-pin", "Open Pin on Pinterest");
         }
+        if options["xPost"].as_bool() == Some(true) {
+            menu = menu.text("open-on-x", "Open on X");
+        }
         if options["note"].as_bool() == Some(true) {
             menu = menu.text("note-edit", "Edit note…");
         }
@@ -560,6 +581,11 @@ async fn paste(app: &AppHandle, state: &Runtime) -> Result<Value, String> {
         }
     }
     let mut clipboard = arboard::Clipboard::new().map_err(err)?;
+    let text = clipboard.get_text().unwrap_or_default();
+    if web_url(text.trim()).is_some() {
+        drop(clipboard);
+        return Ok(json!(resolve_link(state, &text, None).await?));
+    }
     if let Ok(image) = clipboard.get_image() {
         let mut bytes = Vec::new();
         let mut encoder = png::Encoder::new(&mut bytes, image.width as u32, image.height as u32);
@@ -576,13 +602,7 @@ async fn paste(app: &AppHandle, state: &Runtime) -> Result<Value, String> {
             None
         )));
     }
-    let text = clipboard.get_text().unwrap_or_default();
-    drop(clipboard);
-    if web_url(text.trim()).is_some() {
-        Ok(json!(resolve_link(state, &text, None).await?))
-    } else {
-        Ok(json!(describe(&text, Some("text"), None)))
-    }
+    Ok(json!(describe(&text, Some("text"), None)))
 }
 
 #[tauri::command]

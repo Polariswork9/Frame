@@ -14,7 +14,7 @@ use tauri::{
     ipc::{Channel, Response},
 };
 
-use crate::{err, input, pinterest, scene};
+use crate::{err, input, pinterest, scene, x_video};
 
 #[cfg(windows)]
 use {webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_8, windows_core::Interface};
@@ -45,6 +45,9 @@ fn page(link: &str) -> Result<(url::Url, scene::Media, &'static str), String> {
         .filter(|media| matches!(media.kind.as_str(), "youtube" | "tiktok" | "webvideo"))
         .ok_or("Choose a public video URL.")?;
     let original = scene::web_url(&media.path).ok_or("Invalid video URL.")?;
+    if let Some(post) = x_video::Post::parse(&original) {
+        return Ok((post.embed(), media, "x"));
+    }
     if let Some(id) = pinterest::pin_id(&original) {
         let mut media = media;
         media.video_id = Some(id.clone());
@@ -89,6 +92,7 @@ fn allowed(url: &url::Url, provider: &str) -> bool {
             Some("www.youtube.com" | "m.youtube.com" | "youtube.com" | "consent.youtube.com")
         ),
         "pinterest" => url.host_str() == Some(pinterest::EMBED_HOST),
+        "x" => url.host_str() == Some(x_video::EMBED_HOST),
         _ => true,
     }
 }

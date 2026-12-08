@@ -308,10 +308,11 @@ pub fn items(
         .iter()
         .filter_map(|entry| {
             let kind = entry.get("type").and_then(Value::as_str);
-            let pin = entry["path"]
-                .as_str()
-                .and_then(|path| crate::pinterest::saved_pin(entry, path));
-            let is_pin = pin.is_some();
+            let provider = entry["path"].as_str().and_then(|path| {
+                crate::pinterest::saved_pin(entry, path)
+                    .or_else(|| crate::x_video::saved_post(entry, path))
+            });
+            let has_provider = provider.is_some();
             let media = match kind {
                 Some("drawing")
                     if entry
@@ -323,7 +324,7 @@ pub fn items(
                 }
                 _ => {
                     let path = entry.get("path")?.as_str()?;
-                    Some(pin.or_else(|| describe(path, kind, directory))?)
+                    Some(provider.or_else(|| describe(path, kind, directory))?)
                 }
             };
             let mut result = if let Some(media) = &media {
@@ -331,7 +332,7 @@ pub fn items(
             } else {
                 entry.clone()
             };
-            if kind == Some("website") && !is_pin {
+            if kind == Some("website") && !has_provider {
                 if let Some(name) = entry["name"].as_str().filter(|name| !name.is_empty()) {
                     result["name"] = json!(name.chars().take(200).collect::<String>());
                 }

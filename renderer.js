@@ -622,6 +622,13 @@ function isPinterestLink(link) {
     && pinterestPinPath.test(pathname);
 }
 
+function isXPostLink(link) {
+  if (!/^https?:\/\//i.test(link || '')) return false;
+  const url = URL.parse(link);
+  return Boolean(url && /^(?:(?:www|mobile)\.)?(?:x|twitter)\.com$/.test(url.hostname)
+    && /^\/(?:[\w]{1,15}\/status(?:es)?|i\/web\/status)\/\d{1,25}(?:\/video\/[1-9]\d*)?\/?$/.test(url.pathname));
+}
+
 function showMediaError(item, detail) {
   if (isVideo(item)) {
     item.videoFailed = true;
@@ -636,15 +643,15 @@ function showMediaError(item, detail) {
   const context = document.createElement('small');
   context.textContent = detail || item.name;
   error.replaceChildren(title, context);
-  const pin = api.openWebsite && isPinterestLink(item.path);
-  const hasPoster = pin && item.poster?.naturalWidth;
+  const sourceLabel = api.openWebsite && (isPinterestLink(item.path) ? 'Open Pin' : isXPostLink(item.path) ? 'Open on X' : '');
+  const hasPoster = sourceLabel && item.poster?.naturalWidth;
   if (usesVideoCanvas(item)) item.node.querySelector('.video-loading')?.remove();
-  if (pin || usesVideoCanvas(item)) {
+  if (sourceLabel || usesVideoCanvas(item)) {
     const open = document.createElement('button');
     open.className = 'ui-btn ui-btn--sm ui-btn--outline button preview-button';
-    open.textContent = pin ? 'Open Pin' : 'Open video page';
+    open.textContent = sourceLabel || 'Open video page';
     open.addEventListener('click', () => {
-      if (pin) api.openWebsite(item.path).catch(err => toast(String(err)));
+      if (sourceLabel) api.openWebsite(item.path).catch(err => toast(String(err)));
       else showVideoPreview(item);
     });
     if (hasPoster) {
@@ -1130,11 +1137,12 @@ function addItem(data, position, id = ++nextID) {
 function referenceSnapshot(item) {
   const { type, path, x, y, width, height, points, stroke, lineWidth, opacity, shape, fill, outline,
     loopPairs, activeLoopPair, loopEnabled, videoNotes, textColor, palette } = item;
+  const sourcedMedia = type === 'image' ? isPinterestLink(path) :
+    isVideo(item) && (isPinterestLink(path) || isXPostLink(path));
   return { type, path, x, y, width, height, points, stroke, lineWidth, opacity, shape, fill, outline,
     loopPairs, activeLoopPair, loopEnabled, videoNotes, textColor, palette,
     ...(type === 'website' && { name: item.name, thumbnail: item.thumbnail }),
-    ...((type === 'image' || isVideo(item)) && isPinterestLink(path) &&
-      { name: item.name, src: item.src, thumbnail: item.thumbnail }) };
+    ...(sourcedMedia && { name: item.name, src: item.src, thumbnail: item.thumbnail }) };
 }
 
 function mountWebsite(item) {
@@ -1765,6 +1773,7 @@ board.addEventListener('contextmenu', event => {
     x: event.clientX, y: event.clientY, selected: selected.size > 0,
     video: isVideo(single), note: single?.type === 'text', image: single?.type === 'image', compress: canCompress(single),
     pinterest: Boolean(api.openWebsite && isPinterestLink(single?.path)),
+    xPost: Boolean(api.openWebsite && isXPostLink(single?.path)),
   });
 });
 const isVideo = item => ['video', 'youtube', 'tiktok', 'webvideo'].includes(item?.type);
@@ -2733,8 +2742,8 @@ async function run(action, value) {
         const files = value.files;
         const links = value.links || [];
         let skipped = 0;
-        const pin = links.some(link => isPinterestLink(link.url));
-        if (files.length && (!pin || files.some(file => typeof file === 'string' || file.type.startsWith('video/')))) {
+        const postLink = links.some(link => isPinterestLink(link.url) || isXPostLink(link.url));
+        if (files.length && (!postLink || files.some(file => typeof file === 'string' || file.type.startsWith('video/')))) {
           const result = await api.dropFiles(files);
           if (result.board && !await open(result.board)) break;
           addGroup(result.items, value.point);
@@ -2756,6 +2765,7 @@ async function run(action, value) {
       }
       case 'link': showLinkEditor(); break;
       case 'open-pin': if (api.openWebsite && isPinterestLink(single?.path)) await api.openWebsite(single.path); break;
+      case 'open-on-x': if (api.openWebsite && isXPostLink(single?.path)) await api.openWebsite(single.path); break;
       case 'note-edit': if (single?.type === 'text' && !editingNote) editNote(single); break;
       case 'undo': restoreHistory(undoStack, redoStack); break;
       case 'redo': restoreHistory(redoStack, undoStack); break;
@@ -2940,7 +2950,8 @@ function droppedLinks(transfer) {
       .some(link => /^https:\/\/(i|v1)\.pinimg\.com\//i.test(link || ''));
     if (cdn) pin = new URL(href, 'https://www.pinterest.com/').href;
   }
-  if (pin) return [{ url: pin, type: fragment.content.querySelector('video') ? 'webvideo' : undefined }];
+  const socialPost = pin || links.find(isXPostLink);
+  if (socialPost) return [{ url: socialPost, type: fragment.content.querySelector('video') ? 'webvideo' : undefined }];
   const post = links.find(link => {
     const { hostname, pathname } = new URL(link);
     const host = hostname.replace(/^(www|m)\./, '');
