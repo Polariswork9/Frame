@@ -108,11 +108,11 @@ i[data-icon] > svg.lucide { display: block; width: var(--frame-icon-size); heigh
 .tool-color {
   position: relative; display: grid; place-items: center; flex: none;
   width: var(--ui-h-sm); height: var(--ui-h-sm); border-radius: var(--ui-radius-sm); cursor: pointer;
+  padding: 0; border: 0; background: transparent;
 }
-.tool-color:hover { background: var(--ui-surface-3); }
-.tool-color:has(input:focus-visible) { outline: 2px solid var(--ui-highlight); }
-.tool-color:has(input:disabled) { opacity: .5; cursor: default; }
-.tool-color input { position: absolute; inset: 0; margin: 0; width: 100%; height: 100%; opacity: 0; cursor: inherit; }
+.tool-color:not(:disabled):hover { background: var(--ui-surface-3); }
+.tool-color:focus-visible { outline: 2px solid var(--ui-highlight); }
+.tool-color:disabled { opacity: .5; cursor: default; }
 .tool-color::before {
   content: ""; width: var(--ui-space-4); aspect-ratio: 1;
   background: var(--tool-swatch, var(--ui-primary)); border-radius: var(--ui-radius-full);
@@ -348,7 +348,7 @@ body.canvas-only { grid-template-rows: minmax(0, 1fr); }
   background: var(--ui-surface); color: var(--ui-primary-text); border: 1px solid var(--ui-border);
 }
 .note-body { --note-background: var(--note-fill, var(--ui-primary-soft)); height: 100%; background: var(--note-background); color: var(--ui-fg); border-radius: inherit; padding: .75em; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.35; font-weight: var(--ui-weight-medium); }
-.reference.selected:not(.editing) > .note-body:not([data-fill-preview]) { background: color-mix(in oklab, var(--note-background), var(--ui-primary) 22%); }
+.reference.selected:not(.single, .editing) > .note-body { background: color-mix(in oklab, var(--note-background), var(--ui-primary) 22%); }
 .note-body[contenteditable] { cursor: text; user-select: text; touch-action: auto; outline: none; }
 .note-body[contenteditable]::selection { background: light-dark(var(--ui-info), var(--ui-info-text)); color: var(--ui-bg); }
 .note-body[contenteditable]:empty::before { content: attr(data-placeholder); color: var(--ui-fg-muted); }
@@ -433,6 +433,18 @@ dialog input { width: 100%; }
 #shape-style input[type="checkbox"] { width: var(--ui-space-4); margin: 0; }
 #shape-style input[type="number"] { width: 5.5rem; }
 #shape-style-error { color: var(--ui-danger-text); }
+#color-dialog {
+  inset: var(--picker-top, 8px) auto auto var(--picker-left, 8px); transform: none;
+  width: min(16rem, calc(100vw - 16px)); max-height: calc(100dvh - 16px); overflow: auto;
+}
+#color-dialog::backdrop { background: transparent; }
+#picker-area { width: 100%; padding: 0; border: 0; background: transparent; }
+#picker-area > .ui-color-thumb { position: absolute; pointer-events: none; }
+#picker-area:focus-visible { outline: 2px solid var(--ui-ring); outline-offset: 2px; }
+#picker-hue::-webkit-slider-runnable-track { background: linear-gradient(to right, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00); }
+#picker-hue::-moz-range-track { background: linear-gradient(to right, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00); }
+.picker-value { display: grid; grid-template-columns: auto auto minmax(0, 1fr); align-items: center; gap: var(--ui-space-2); }
+#picker-hex { font-family: var(--ui-font-mono); }
 #video-note-editor { width: min(28rem, calc(100vw - var(--ui-space-6))); }
 #video-note-text { width: 100%; min-height: 6rem; resize: vertical; }
 #video-note-time { font-family: var(--ui-font-mono); }

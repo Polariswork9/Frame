@@ -14,6 +14,7 @@ use std::{
 };
 use tempfile::{NamedTempFile, TempPath};
 use uuid::Uuid;
+use winreg::{RegKey, enums::*};
 
 use crate::{err, scene::is_board};
 
@@ -542,6 +543,7 @@ fn clean_backup(name: &OsStr) {
     let Ok(exe) = env::current_exe() else {
         return;
     };
+    refresh_installed_version(&exe);
     let path = exe.with_file_name(name);
     std::thread::spawn(move || {
         for _ in 0..20 {
@@ -553,6 +555,28 @@ fn clean_backup(name: &OsStr) {
             std::thread::sleep(Duration::from_millis(250));
         }
     });
+}
+
+fn refresh_installed_version(exe: &Path) {
+    let user = RegKey::predef(HKEY_CURRENT_USER);
+    let Ok(entry) = user.open_subkey_with_flags(
+        r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Frame",
+        KEY_QUERY_VALUE | KEY_SET_VALUE,
+    ) else {
+        return;
+    };
+    let Ok(location) = entry.get_value::<String, _>("InstallLocation") else {
+        return;
+    };
+    let Ok(binary) = entry.get_value::<String, _>("MainBinaryName") else {
+        return;
+    };
+    let installed = Path::new(location.trim_matches('"')).join(binary);
+    if let (Ok(installed), Ok(current)) = (fs::canonicalize(installed), fs::canonicalize(exe)) {
+        if installed == current {
+            let _ = entry.set_value("DisplayVersion", &CURRENT);
+        }
+    }
 }
 
 #[cfg(test)]

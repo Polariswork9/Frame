@@ -20,6 +20,7 @@
   <script src="motion-review.js" defer></script>
   <script src="board-health.js" defer></script>
   <script src="website-card.js" defer></script>
+  <script src="color-picker.js" defer></script>
   <script src="renderer.js" defer></script>
 </head>
 <body>
@@ -132,7 +133,7 @@
           <button type="button" class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost ink-swatch" data-action="color" data-color="#f6a388" aria-pressed="false" aria-label="Coral" title="Coral"></button>
           <button type="button" class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost ink-swatch" data-action="color" data-color="#7bbafa" aria-pressed="false" aria-label="Blue" title="Blue"></button>
           <button type="button" class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost ink-swatch" data-action="color" data-color="#bd9aef" aria-pressed="false" aria-label="Lavender" title="Lavender"></button>
-          <label class="tool-color" title="Custom drawing color"><input type="color" id="ink-color" value="#d8fa75" aria-label="Custom drawing color"></label>
+          <button class="tool-color" type="button" id="ink-color" value="#d8fa75" aria-haspopup="dialog" aria-label="Custom drawing color" title="Custom drawing color"></button>
         </div>
       </div>
       <div id="shape-options" class="ui-toolbar ui-popup tool-options" role="group" aria-label="Shape options" hidden>
@@ -146,8 +147,8 @@
         </div>
       </div>
       <div id="text-options" class="ui-toolbar ui-popup tool-options" role="group" aria-label="Text options" hidden>
-        <label class="tool-color-row">Text color <span class="tool-color"><input type="color" id="text-color" value="#f2f3eb"></span></label>
-        <label class="tool-color-row">Box color <span class="tool-color"><input type="color" id="note-fill" value="#202b00"></span></label>
+        <div class="tool-color-row"><span id="text-color-label">Text color</span><button class="tool-color" type="button" id="text-color" value="#f2f3eb" aria-labelledby="text-color-label" aria-haspopup="dialog"></button></div>
+        <div class="tool-color-row"><span id="note-fill-label">Box color</span><button class="tool-color" type="button" id="note-fill" value="#202b00" aria-labelledby="note-fill-label" aria-haspopup="dialog"></button></div>
       </div>
     </nav>
   </main>
@@ -334,11 +335,11 @@
       </header>
       <div class="shape-style-row">
         <label><input class="ui-checkbox" type="checkbox" id="shape-fill-on"> Fill</label>
-        <label class="tool-color"><input type="color" id="shape-fill-color" aria-label="Fill color"></label>
+        <button class="tool-color" type="button" id="shape-fill-color" aria-label="Fill color" aria-haspopup="dialog"></button>
       </div>
       <div class="shape-style-row">
         <label><input class="ui-checkbox" type="checkbox" id="shape-outline-on"> Outline</label>
-        <label class="tool-color"><input type="color" id="shape-stroke-color" aria-label="Outline color"></label>
+        <button class="tool-color" type="button" id="shape-stroke-color" aria-label="Outline color" aria-haspopup="dialog"></button>
       </div>
       <div class="shape-style-row">
         <label for="shape-stroke-width">Outline width</label>
@@ -348,6 +349,22 @@
       <div class="editor-actions">
         <button class="ui-btn ui-btn--sm ui-btn--outline" type="button" data-action="dialog-close">Cancel</button>
         <button class="ui-btn ui-btn--sm ui-btn--primary" type="submit">Apply</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog class="ui-dialog" id="color-dialog" aria-labelledby="picker-title">
+    <form id="color-form">
+      <header><h2 id="picker-title">Color</h2></header>
+      <button class="ui-color-area" id="picker-area" type="button" aria-label="Saturation and brightness. Use arrow keys to adjust." autofocus><span class="ui-color-thumb" aria-hidden="true"></span></button>
+      <input class="ui-range ui-range--hue" id="picker-hue" type="range" min="0" max="359" aria-label="Hue">
+      <div class="picker-value">
+        <span class="ui-color-swatch" aria-hidden="true"></span>
+        <label for="picker-hex">Hex</label>
+        <input class="ui-input" id="picker-hex" type="text" autocomplete="off" spellcheck="false" required pattern="#?([0-9a-fA-F]{3}|[0-9a-fA-F]{6})">
+      </div>
+      <div class="editor-actions">
+        <button class="ui-btn ui-btn--sm ui-btn--outline" id="picker-cancel" type="button">Cancel</button>
+        <button class="ui-btn ui-btn--sm ui-btn--primary" id="picker-apply" type="submit">Apply</button>
       </div>
     </form>
   </dialog>

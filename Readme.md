@@ -52,6 +52,6 @@ Bản portable nằm trong thư mục `out/frame-<version>/`. Mở trực tiếp
 
 Chạy `npm run package:setup` để tạo thêm `FrameSetup.exe` cho Windows x64 trong cùng thư mục. Bộ cài dùng tài khoản Windows hiện tại và thêm Frame vào Start Menu. Có thể tải cả bộ cài lẫn bản portable từ [GitHub Releases](https://github.com/youngmin2k/Frame/releases/latest).
 
-Từ Frame 2.7, dùng **Check for updates…** trong menu tên board để tải bản portable ổn định từ [GitHub Releases](https://github.com/youngmin2k/Frame/releases). Repo Frame công khai và cập nhật không cần đăng nhập GitHub hay nhập token. Khi cài, Frame xác minh SHA-256, thay `Frame.exe` trong thư mục hiện tại rồi mở lại board đã lưu.
+Dùng **Check for updates…** trong menu tên board để cập nhật bản portable hoặc bản cài Windows từ [GitHub Releases](https://github.com/youngmin2k/Frame/releases). Repo Frame công khai và cập nhật không cần đăng nhập GitHub hay nhập token. Frame xác minh SHA-256, thay `Frame.exe` trong thư mục hiện tại rồi mở lại board đã lưu. Với bản cài, Frame cũng cập nhật phiên bản hiển thị trong danh sách ứng dụng Windows.
 
 Frame phát triển từ [AnimRef](https://github.com/lettucegoblin/AnimRef) của lettucegoblin theo [giấy phép MIT](LICENSE).

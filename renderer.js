@@ -51,6 +51,8 @@ const inkWidths = { pen: 'fine', marker: 'fine' };
 const strokeWidths = { pen: { fine: 3, wide: 6 }, marker: { fine: 16, wide: 24 } };
 const noteColors = {};
 const notePickers = { textColor: element('text-color'), noteFill: element('note-fill') };
+const defaultNoteColors = Object.fromEntries(Object.entries(notePickers).map(([field, picker]) => [field, picker.value]));
+const colorPicker = createFrameColorPicker(element('color-dialog'));
 let noteColorPreview;
 let gesture;
 const dragReleases = new WeakSet();
@@ -187,7 +189,7 @@ function refreshStatus() {
 
 function setToolSwatch(picker, color) {
   picker.value = color;
-  picker.parentElement.style.setProperty('--tool-swatch', color);
+  picker.style.setProperty('--tool-swatch', color);
 }
 
 function refreshInkOptions() {
@@ -215,22 +217,20 @@ function renderNoteColors(item) {
 function clearNoteColorPreview() {
   if (!noteColorPreview) return;
   const { item } = noteColorPreview;
-  item.media.removeAttribute('data-fill-preview');
   renderNoteColors(item);
   noteColorPreview = null;
 }
 
-function previewNoteColor(field, picker) {
-  setToolSwatch(picker, picker.value);
-  const item = selected.size === 1 ? selected.values().next().value : null;
-  if (item?.type !== 'text') return;
-  if (noteColorPreview && (noteColorPreview.item !== item || noteColorPreview.field !== field)) clearNoteColorPreview();
+function previewNoteColor(item, field, color) {
   noteColorPreview = { item, field };
-  if (field === 'noteFill') {
-    item.media.dataset.fillPreview = '';
-    item.media.style.setProperty('--note-fill', picker.value);
-  } else {
-    item.media.style.color = picker.value;
+  if (field === 'noteFill') item.media.style.setProperty('--note-fill', color);
+  else item.media.style.color = color;
+}
+
+function refreshNotePickers(item) {
+  for (const [field, picker] of Object.entries(notePickers)) {
+    const color = noteColorPreview?.field === field ? picker.value : item?.type === 'text' ? item[field] : noteColors[field];
+    setToolSwatch(picker, color || defaultNoteColors[field]);
   }
 }
 
@@ -339,10 +339,7 @@ function setSelection(next) {
   selected = new Set([...next].filter(item => !item.node.hidden));
   const single = selected.size === 1 ? selected.values().next().value : null;
   if (noteColorPreview && noteColorPreview.item !== single) clearNoteColorPreview();
-  for (const [field, picker] of Object.entries(notePickers)) {
-    const color = noteColorPreview?.field === field ? picker.value : single?.type === 'text' ? single[field] : noteColors[field];
-    setToolSwatch(picker, color || picker.defaultValue);
-  }
+  refreshNotePickers(single);
   if (orbitItem && orbitItem !== single) setModelOrbit(null);
   for (const item of previous) {
     if (selected.has(item)) continue;
@@ -3339,8 +3336,20 @@ function showShapeStyle(item = null) {
   element('shape-style-error').hidden = true;
   shapeDialog.showModal();
 }
-for (const picker of [element('shape-fill-color'), element('shape-stroke-color')]) {
-  picker.addEventListener('input', () => setToolSwatch(picker, picker.value));
+for (const [channel, title] of [['fill', 'Fill color'], ['stroke', 'Outline color']]) {
+  const picker = element(`shape-${channel}-color`);
+  picker.addEventListener('click', () => {
+    const previous = picker.value;
+    colorPicker.open({
+      anchor: picker, title,
+      preview: color => setToolSwatch(picker, color),
+      cancel: () => setToolSwatch(picker, previous),
+      apply: color => {
+        setToolSwatch(picker, color);
+        element(channel === 'fill' ? 'shape-fill-on' : 'shape-outline-on').checked = true;
+      },
+    });
+  });
 }
 
 function setShapeStyle(item, style) {
@@ -3713,20 +3722,37 @@ async function run(action, value) {
 for (const button of document.querySelectorAll('[data-color]')) {
   button.style.setProperty('--swatch', button.dataset.color);
 }
-element('ink-color').addEventListener('change', event => {
-  run('color', event.target.value);
+element('ink-color').addEventListener('click', event => {
+  const picker = event.currentTarget;
+  colorPicker.open({
+    anchor: picker, title: inkTool === 'marker' ? 'Marker color' : 'Pen color',
+    preview: color => setToolSwatch(picker, color),
+    cancel: refreshInkOptions,
+    apply: color => run('color', color),
+  });
 });
 for (const [field, picker] of Object.entries(notePickers)) {
-  picker.addEventListener('input', () => previewNoteColor(field, picker));
-  picker.addEventListener('change', () => applyNoteColor(field, picker.value));
-  picker.addEventListener('blur', () => {
-    const preview = noteColorPreview;
-    if (preview?.field !== field) return;
-    setTimeout(() => {
-      if (noteColorPreview !== preview) return;
+  picker.addEventListener('click', () => {
+    const currentItem = () => selected.size === 1 ? selected.values().next().value : null;
+    const item = currentItem();
+    const previous = picker.value;
+    const cancel = () => {
       clearNoteColorPreview();
-      setToolSwatch(picker, preview.item[field] || picker.defaultValue);
-    }, 0);
+      refreshNotePickers(currentItem());
+    };
+    colorPicker.open({
+      anchor: picker, title: field === 'noteFill' ? 'Box color' : 'Text color',
+      preview: color => {
+        if (currentItem() !== item) return;
+        setToolSwatch(picker, color);
+        if (item?.type === 'text') previewNoteColor(item, field, color);
+      },
+      cancel,
+      apply: color => {
+        if (currentItem() === item && color !== previous.toLowerCase()) applyNoteColor(field, color);
+        else cancel();
+      },
+    });
   });
 }
 document.addEventListener('click', event => {
