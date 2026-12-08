@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' frame-media: https: http: data:; media-src frame-media: https: http:; frame-src http://127.0.0.1:*; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' frame-media: https: http: data:; media-src frame-media: https: http:; frame-src http://127.0.0.1:*; base-uri 'none'; form-action 'none'; object-src 'none'">
   <meta name="referrer" content="same-origin">
   <title>Frame</title>
   <link rel="stylesheet" href="node_modules/nouislider/dist/nouislider.css">
@@ -16,6 +16,9 @@
   <script src="node_modules/nouislider/dist/nouislider.js" defer></script>
   <script src="icons/lucide.js" defer></script>
   <script src="board-search.js" defer></script>
+  <script src="board-organization.js" defer></script>
+  <script src="motion-review.js" defer></script>
+  <script src="board-health.js" defer></script>
   <script src="renderer.js" defer></script>
 </head>
 <body>
@@ -38,9 +41,11 @@
       <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" data-action="save" title="Save board (Ctrl+S)" aria-label="Save board"><i data-icon="save"></i></button>
       <span class="ui-separator ui-separator--vertical" aria-hidden="true"></span>
       <button class="ui-btn ui-btn--sm ui-btn--ghost link-button" data-action="link" title="Add a link" aria-label="Add a link"><i data-icon="link"></i><span>Link</span></button>
+      <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" type="button" data-action="board-health" title="Board Health" aria-label="Board Health" aria-haspopup="dialog"><i data-icon="board-health"></i></button>
       <button id="toolbar-media" class="ui-btn ui-btn--sm ui-btn--outline" data-action="media" title="Add media" aria-label="Add media"><i data-icon="add-media"></i><span>Add media</span></button>
     </nav>
-    <div id="world"></div>
+    <div id="world"><div id="section-layer"></div></div>
+    <button class="ui-btn ui-btn--sm ui-btn--default" id="exit-isolation" type="button" data-action="isolate" title="Show all references (Esc)" hidden>Show all</button>
     <div id="empty">
       <div class="motion-stack" aria-hidden="true">
         <div class="motion-print left-print"></div><div class="motion-print right-print"></div><div class="motion-print center-print"></div>
@@ -145,6 +150,7 @@
     <div class="ui-toolbar" id="selection-actions" role="group" aria-label="Selection actions" hidden>
       <button class="ui-btn ui-btn--sm ui-btn--ghost" id="open-loop" data-action="trim" title="Edit video loop" hidden><i data-icon="repeat"></i>Loop</button>
       <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" id="add-video-note" data-action="video-note-new" title="Add video note" aria-label="Add video note" hidden><i data-icon="video-note"></i></button>
+      <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" id="review-motion" data-action="motion-review" title="Motion Review" aria-label="Motion Review" hidden><i data-icon="motion-review"></i></button>
       <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" id="edit-shape-style" data-action="shape-edit" title="Edit shape style" aria-label="Edit shape style" hidden><i data-icon="shape-style"></i></button>
       <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" id="extract-palette" data-action="palette" title="Extract color palette" aria-label="Extract color palette" hidden><i data-icon="palette"></i></button>
       <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" id="compress-video" data-action="compress" title="Compress video" aria-label="Compress video" hidden><i data-icon="compress"></i></button>
@@ -158,11 +164,77 @@
         <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" data-action="zoom-in" title="Zoom in" aria-label="Zoom in"><i data-icon="zoom-in"></i></button>
       </div>
       <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" id="find-on-canvas" type="button" data-action="find" aria-label="Find on canvas" aria-haspopup="dialog"><i data-icon="search"></i></button>
+      <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" type="button" data-action="organize" title="Sections and saved views" aria-label="Sections and saved views" aria-haspopup="dialog"><i data-icon="organization"></i></button>
       <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost icon-button" data-action="fit" title="Fit board (F)" aria-label="Fit board"><i data-icon="fit"></i></button>
       <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost icon-button" data-action="help" title="Keyboard shortcuts" aria-label="Keyboard shortcuts"><i data-icon="help"></i></button>
       <button type="button" class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" id="canvas-only" data-action="canvas-only" aria-label="Canvas only" aria-pressed="false"><i data-icon="hide-interface"></i></button>
     </div>
   </footer>
+  <dialog class="ui-dialog board-tools" id="organizer" aria-labelledby="organizer-title">
+    <header><h2 id="organizer-title">Organize board</h2><button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" type="button" data-action="dialog-close" aria-label="Close organizer"><i data-icon="close"></i></button></header>
+    <section>
+      <h3>Sections</h3>
+      <form class="board-tool-form" id="section-create">
+        <input class="ui-input ui-input--sm" name="name" placeholder="Section name" aria-label="Section name" maxlength="80" required>
+        <button class="ui-btn ui-btn--sm ui-btn--primary" type="submit">Group selection</button>
+      </form>
+      <p class="board-tool-hint" id="section-empty">Select references to create a section. Drag its label to move the group.</p>
+      <ul class="board-tool-list" id="section-list"></ul>
+    </section>
+    <section>
+      <h3>Saved views</h3>
+      <form class="board-tool-form" id="view-create">
+        <input class="ui-input ui-input--sm" name="name" placeholder="View name" aria-label="View name" maxlength="80" required>
+        <button class="ui-btn ui-btn--sm ui-btn--outline" type="submit">Save current view</button>
+      </form>
+      <p class="board-tool-hint" id="views-empty">Save the current position and zoom.</p>
+      <ul class="board-tool-list" id="saved-view-list"></ul>
+    </section>
+    <footer><button class="ui-btn ui-btn--sm ui-btn--outline" id="organizer-isolate" data-action="isolate" type="button">Isolate selection</button></footer>
+  </dialog>
+  <dialog class="ui-dialog board-tools" id="motion-review" aria-labelledby="motion-review-title">
+    <header><h2 id="motion-review-title">Motion Review</h2><button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" type="button" data-action="dialog-close" aria-label="Close Motion Review"><i data-icon="close"></i></button></header>
+    <div class="motion-review-clips"></div>
+    <div class="motion-review-timeline">
+      <input class="ui-range" id="review-position" type="range" min="0" max="0" step="0.001" aria-label="Shared playhead">
+      <output class="ui-mono" id="review-time" for="review-position"></output>
+    </div>
+    <div class="ui-toolbar motion-review-controls" aria-label="Review playback">
+      <button class="ui-btn ui-btn--sm ui-btn--primary" id="review-play" type="button">Play</button>
+      <button class="ui-btn ui-btn--sm ui-btn--ghost" type="button" data-frame-step="-1" title="Previous frame of clip A">− Frame</button>
+      <button class="ui-btn ui-btn--sm ui-btn--ghost" type="button" data-frame-step="1" title="Next frame of clip A">+ Frame</button>
+      <label>Speed <select id="review-speed" class="ui-input ui-input--sm">
+        <option value=".25">0.25×</option><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="1.5">1.5×</option><option value="2">2×</option>
+      </select></label>
+    </div>
+    <div class="ui-toolbar motion-review-controls" aria-label="Review loop">
+      <button class="ui-btn ui-btn--sm ui-btn--outline" id="review-loop" type="button" aria-pressed="false">Loop</button>
+      <button class="ui-btn ui-btn--sm ui-btn--ghost" id="review-in" type="button">Set in</button>
+      <button class="ui-btn ui-btn--sm ui-btn--ghost" id="review-out" type="button">Set out</button>
+      <button class="ui-btn ui-btn--sm ui-btn--ghost" id="review-reset" type="button">Reset range</button>
+      <output class="ui-mono" id="review-range"></output>
+    </div>
+    <p class="board-tool-hint" id="review-status" role="status"></p>
+  </dialog>
+  <dialog class="ui-dialog board-tools" id="board-health" aria-labelledby="health-title">
+    <header><h2 id="health-title">Board Health</h2><button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" type="button" data-action="dialog-close" aria-label="Close Board Health"><i data-icon="close"></i></button></header>
+    <p class="board-tool-hint" id="health-status" role="status"></p>
+    <section id="health-report" hidden>
+      <dl>
+        <dt>Estimated embedded media</dt><dd id="health-estimate"></dd>
+        <dt>Last saved board size</dt><dd id="health-saved-size"></dd>
+      </dl>
+      <details data-health="missing"><summary data-title="Missing or unavailable files"></summary><ul></ul></details>
+      <details data-health="online"><summary data-title="Online references requiring internet"></summary><ul></ul></details>
+      <details data-health="local"><summary data-title="Media included on save"></summary><ul></ul></details>
+    </section>
+    <footer><button class="ui-btn ui-btn--sm ui-btn--outline" type="button" data-action="show-recovery">Recovery copies</button></footer>
+  </dialog>
+  <dialog class="ui-dialog board-tools" id="recovery-dialog" aria-labelledby="recovery-title">
+    <header><h2 id="recovery-title">Recovery copies</h2><button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" type="button" data-action="dialog-close" aria-label="Close recovery"><i data-icon="close"></i></button></header>
+    <p class="board-tool-hint" id="recovery-status" role="status"></p>
+    <ul class="board-tool-list"></ul>
+  </dialog>
   <dialog class="ui-dialog" id="board-search" aria-label="Find on canvas">
     <header>
       <input id="board-search-query" class="ui-input" type="text" role="combobox" aria-label="Find on canvas" aria-controls="board-search-results" aria-expanded="false" aria-autocomplete="list" placeholder="Find on canvas…" autocomplete="off" spellcheck="false" autofocus>

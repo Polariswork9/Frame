@@ -15,6 +15,9 @@ Frame là bảng tham chiếu đa phương tiện cho Windows, chạy trên Rust
 - PDF, bảng tính, phông chữ, lưu trữ, ảnh HEIC và Camera RAW hiện dưới dạng thẻ tệp. Thẻ văn bản, Markdown, CSV và mã nguồn có đoạn xem trước ngắn. **Open file** mở tệp trong ứng dụng mặc định.
 - Kéo từ vùng trống để quét chọn. Giữ **Shift** để chọn thêm. **Ctrl+D** nhân bản vùng chọn. **Ctrl+Z** hoàn tác, **Ctrl+Shift+Z** làm lại.
 - Nhấn **Ctrl+F** để tìm tên thẻ, tên file, URL, ghi chú và mốc video, có hoặc không dấu. Dùng **↑ / ↓** để duyệt và **Enter** để nhảy tới kết quả. Kết quả ghi chú video tạm dừng clip ở timestamp tương ứng.
+- Mở **Organize board** để gom các thẻ đang chọn thành một **Section** hoặc lưu vị trí và mức zoom trong **Saved views**. Kéo nhãn Section để di chuyển cả nhóm. Dùng **Ctrl+Shift+I** để chỉ hiện vùng chọn và **Esc** để khôi phục góc nhìn trước đó.
+- Chọn một hoặc hai clip rồi mở **Motion Review** để tua, đổi tốc độ phát và đặt loop. Với hai clip, tua từng clip và bấm **Set sync point** để căn chung hai mốc. Bước từng frame dùng timestamp của video cục bộ tương thích.
+- Mở **Board Health** để kiểm tra kích thước dự kiến của media nhúng, dung lượng file đã lưu, các link cần Internet và nguồn bị thiếu. Frame tự tạo bản khôi phục khi board có thay đổi. Sau khi mở một **Recovery copy**, lưu nó thành bản mới bằng **Save**.
 - Các thẻ vừa chọn được đưa lên lớp trên cùng theo thứ tự sẵn có của cụm. Thứ tự lớp được lưu trong board và có thể hoàn tác.
 - Khi thả chuột sau khi quét chọn, các video trong vùng chọn tự phát nếu đang thấy trên canvas. Cuộn chúng ra khỏi khung nhìn để tạm dừng, hoặc bỏ chọn để kết thúc phát theo vùng quét.
 - Thanh công cụ ngang có nhóm **Pen**, **Shape** và **Text**. Nhấn **P** để vẽ bút, **M** cho marker, **E** để quét xóa nét và hình, **S** để vẽ hình và **T** để bấm lên canvas rồi gõ ghi chú. Nhấn **V** hoặc **Esc** để trở về chế độ chọn thẻ.

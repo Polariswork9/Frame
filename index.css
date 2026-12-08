@@ -118,6 +118,19 @@ i[data-icon] > svg.lucide { display: block; width: var(--frame-icon-size); heigh
 }
 #text-options .tool-color::before { background: var(--tool-swatch, var(--ui-fg)); }
 #world { position: absolute; inset: 0; transform-origin: 0 0; pointer-events: none; }
+#section-layer { position: absolute; inset: 0; pointer-events: none; }
+.section-frame {
+  position: absolute; pointer-events: none; border: calc(1px / var(--scale)) solid var(--ui-border-hover);
+  border-radius: calc(var(--ui-radius-md) / var(--scale)); background: var(--ui-ink-soft);
+}
+.section-handle.ui-btn {
+  position: absolute; inset-inline-start: 0; inset-block-end: calc(100% + var(--ui-space-1) / var(--scale));
+  transform: scale(calc(1 / var(--scale))); transform-origin: bottom left;
+  max-width: 18rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  pointer-events: auto; cursor: grab;
+}
+#exit-isolation { position: absolute; z-index: 3; inset-block-start: var(--ui-space-3); inset-inline-start: var(--ui-space-3); }
+.canvas-only #exit-isolation { display: none; }
 #empty {
   position: absolute; inset-block-start: 50%; inset-inline-start: 50%; transform: translate(-50%, -50%);
   width: min(100% - var(--ui-space-8), 31rem); text-align: center; pointer-events: none;
@@ -414,6 +427,34 @@ dd { margin: 0; text-align: end; }
 .search-result-meta { align-self: start; }
 .search-footer { display: flex; min-height: var(--ui-h-sm); align-items: center; justify-content: space-between; }
 .search-navigation { gap: var(--ui-space-1); }
+.board-tools { --width: 44rem; gap: var(--ui-space-3); }
+.board-tools h3 { margin: 0; font-size: var(--ui-text-sm); font-weight: var(--ui-weight-medium); }
+.board-tools section { display: grid; gap: var(--ui-space-2); }
+.board-tool-hint { color: var(--ui-fg-muted); font-size: var(--ui-text-xs); }
+.board-tools .board-tool-form, .board-tool-list li { display: flex; align-items: center; gap: var(--ui-space-2); }
+.board-tool-form input, .board-tool-list input { flex: 1; min-width: 0; }
+.board-tool-list { display: grid; gap: var(--ui-space-1); padding: 0; margin: 0; list-style: none; }
+#health-status:empty, #recovery-status:empty { display: none; }
+#health-report details { padding: var(--ui-space-2); border: 1px solid var(--ui-border); border-radius: var(--ui-radius-md); }
+#health-report summary { cursor: pointer; }
+#health-report ul { padding-inline-start: var(--ui-space-5); margin-block: var(--ui-space-2); overflow-wrap: anywhere; color: var(--ui-fg-muted); }
+#recovery-dialog li > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+#recovery-dialog li small { display: block; color: var(--ui-fg-muted); }
+#motion-review { --width: 64rem; }
+.motion-review-clips { display: grid; gap: var(--ui-space-3); }
+.motion-review-clips.paired { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.motion-review-clip h3 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.motion-review-clip video {
+  width: 100%; height: min(31vh, 19rem); min-height: 4.5rem;
+  background: var(--ui-bg); object-fit: contain; border-radius: var(--ui-radius-md);
+}
+.motion-review-track, .motion-review-timeline, .motion-review-controls label { display: flex; align-items: center; gap: var(--ui-space-2); }
+.motion-review-track, .motion-review-controls { flex-wrap: wrap; }
+.motion-review-track input, .motion-review-timeline input { flex: 1; min-width: 4rem; }
+.motion-review-controls select { width: auto; min-width: 4rem; }
+.motion-review-notes { display: flex; gap: var(--ui-space-1); overflow-x: auto; }
+.motion-review-notes > button { flex: none; max-width: 22ch; overflow: hidden; text-overflow: ellipsis; }
+#review-status:empty { display: none; }
 #video-preview { width: min(64rem, calc(100vw - var(--ui-space-8))); height: min(43rem, calc(100dvh - var(--ui-space-8))); max-width: none; max-height: none; padding: 0; overflow: hidden; }
 #video-preview[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); }
 #video-preview header { padding: var(--ui-space-2) var(--ui-space-3); border-bottom: 1px solid var(--ui-border); }

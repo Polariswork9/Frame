@@ -18,7 +18,7 @@ if (previous) {
   await rm(destination, { recursive: true });
 }
 await mkdir(destination, { recursive: true });
-for (const file of ['index.css', 'theme.css', 'supply-ui.css', 'renderer.js', 'board-search.js', 'rust-bridge.js', 'images/frame.png', 'images/motion-reference.webp', 'icons/lucide.js', 'icons/LUCIDE-LICENSE.txt']) {
+for (const file of ['index.css', 'theme.css', 'supply-ui.css', 'renderer.js', 'board-search.js', 'board-organization.js', 'motion-review.js', 'board-health.js', 'rust-bridge.js', 'images/frame.png', 'images/motion-reference.webp', 'icons/lucide.js', 'icons/LUCIDE-LICENSE.txt']) {
   const target = path.join(destination, file);
   await mkdir(path.dirname(target), { recursive: true });
   await cp(file, target);
@@ -30,6 +30,7 @@ for (const dependency of ['nouislider/dist/nouislider.js', 'nouislider/dist/noui
 }
 await build({ entryPoints: ['multimedia.js'], bundle: true, format: 'esm', minify: true, outfile: path.join(destination, 'multimedia.js') });
 await build({ entryPoints: ['video-compression.js'], bundle: true, format: 'esm', minify: true, outfile: path.join(destination, 'video-compression.js') });
+await build({ entryPoints: ['motion-frames.js'], bundle: true, format: 'esm', minify: true, outfile: path.join(destination, 'motion-frames.js') });
 await cp('node_modules/mediabunny/LICENSE', path.join(destination, 'MEDIABUNNY-LICENSE.txt'));
 const html = await readFile('index.html', 'utf8');
 await writeFile(path.join(destination, 'index.html'), html

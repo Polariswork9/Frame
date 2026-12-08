@@ -2,6 +2,32 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use url::Url;
+use uuid::Uuid;
+
+pub fn board_organization(data: &Value, key: &str) -> Vec<Value> {
+    let Some(entries) = data[key].as_array() else {
+        return Vec::new();
+    };
+    let mut ids = std::collections::HashSet::new();
+    entries
+        .iter()
+        .filter_map(|entry| {
+            let id = Uuid::parse_str(entry["id"].as_str()?).ok()?.to_string();
+            let name: String = entry["name"].as_str()?.trim().chars().take(80).collect();
+            if name.is_empty() || !ids.insert(id.clone()) {
+                return None;
+            }
+            if key == "savedViews" {
+                let x = entry["x"].as_f64()?;
+                let y = entry["y"].as_f64()?;
+                let scale = entry["scale"].as_f64()?.clamp(0.01, 8.0);
+                Some(json!({ "id": id, "name": name, "x": x, "y": y, "scale": scale }))
+            } else {
+                Some(json!({ "id": id, "name": name }))
+            }
+        })
+        .collect()
+}
 
 const IMAGES: &[&str] = &[
     "png", "jpg", "jpeg", "gif", "webp", "avif", "svg", "bmp", "ico", "apng", "jfif", "tif",
@@ -369,6 +395,12 @@ pub fn items(
                 if !colors.is_empty() {
                     result["palette"] = json!(colors);
                 }
+            }
+            if let Some(id) = entry["sectionId"]
+                .as_str()
+                .and_then(|id| Uuid::parse_str(id).ok())
+            {
+                result["sectionId"] = json!(id.to_string());
             }
             for dimension in ["x", "y", "width", "height"] {
                 if let Some(number) = entry

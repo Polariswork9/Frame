@@ -62,6 +62,22 @@ let dragDepth = 0;
 const playerOrigin = api.getPlayerOrigin();
 const setIcon = frameIcons.mount;
 const boardSearch = createBoardSearch(searchDialog, { getItems: () => items, formatTime: timeLabel, onJump: jumpToSearchResult });
+const organizer = element('organizer');
+const organization = createBoardOrganization({
+  panel: organizer, layer: element('section-layer'), exitButton: element('exit-isolation'),
+  view, getItems: () => items, getSelection: () => selected, select: setSelection,
+  fit, center: boardCenter, renderView, history: historyState, changed,
+});
+const motionReview = createMotionReview(element('motion-review'), timeLabel);
+const healthDialog = element('board-health');
+const boardHealth = createBoardHealth(healthDialog, {
+  inspect: api.inspectBoard, getPath: () => boardPath, snapshot: sceneSnapshot, formatSize: fileSize,
+});
+const boardRecovery = createBoardRecovery(element('recovery-dialog'), {
+  api, getRevision: () => revision, isDirty: () => revision !== savedRevision,
+  snapshot: sceneSnapshot, title: () => boardName.textContent,
+  finishRestore: recoverBoard, onError: toast,
+});
 
 document.querySelectorAll('[data-icon]').forEach(icon => setIcon(icon, icon.dataset.icon));
 element('paste-key').textContent = modName + ' V';
@@ -82,6 +98,7 @@ const shortcutRows = [
   ['Undo / Redo', modName + ' Z / ' + modName + ' Shift Z'],
   ['Delete selection', 'Delete'],
   ['Find on canvas', modName + ' F'],
+  ['Isolate selection / Show all', modName + ' Shift I / Esc'],
   ['New / Open / Save board', modName + ' N / O / S'],
   ['Move window', 'Right drag'],
   ['Pan canvas', 'Middle drag / Space + drag'],
@@ -121,6 +138,7 @@ function refreshStatus() {
   const single = selected.size === 1 ? selected.values().next().value : null;
   element('open-loop').hidden = !isVideo(single);
   element('add-video-note').hidden = !isVideo(single);
+  element('review-motion').hidden = !selected.size || selected.size > 2 || ![...selected].every(isVideo);
   element('edit-shape-style').hidden = !single?.shape;
   const paletteButton = element('extract-palette');
   paletteButton.hidden = single?.type !== 'image';
@@ -172,13 +190,16 @@ function applyTextColor(color) {
 function refreshDirty() {
   refreshStatus();
   boardSearch.refresh();
+  organization.invalidate();
   api.markDirty(revision !== savedRevision);
+  boardRecovery.update();
 }
 
 function historyState() {
   return {
     revision,
     selected: [...selected].map(item => item.id),
+    ...organization.getData(),
     items: items.map(itemState),
   };
 }
@@ -201,6 +222,7 @@ function restoreHistory(from, to) {
   if (!snapshot) return;
   to.push(historyState());
   const current = new Map(items.map(item => [item.id, item]));
+  organization.setData(snapshot);
   const keep = new Set(snapshot.items.map(item => item.id));
   for (const item of items) if (!keep.has(item.id)) removeReference(item);
   items.length = 0;
@@ -242,7 +264,7 @@ function setSelection(next) {
   const previous = selected;
   const former = selected.size === 1 ? selected.values().next().value : null;
   const playbackChanges = new Set();
-  selected = new Set(next);
+  selected = new Set([...next].filter(item => !item.node.hidden));
   const single = selected.size === 1 ? selected.values().next().value : null;
   setToolSwatch(element('text-color'), single?.textColor || textColor || '#f2f3eb');
   if (orbitItem && orbitItem !== single) setModelOrbit(null);
@@ -463,6 +485,7 @@ function renderView() {
     zoomButton.setAttribute('aria-label', percent + ' zoom, reset to 100%');
   }
   if (selected.size === 1) positionVideoNote(selected.values().next().value);
+  organization.cameraChanged();
 }
 
 function screenPoint(event) {
@@ -549,11 +572,11 @@ function boundsOf(group) {
   }), { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity });
 }
 
-function fit() {
-  if (!items.length) {
+function fit(group = items.filter(item => !item.node.hidden)) {
+  if (!group.length) {
     Object.assign(view, { x: 0, y: 0, scale: 1 });
   } else {
-    const bounds = boundsOf(items);
+    const bounds = boundsOf(group);
     const center = boardCenter();
     view.scale = clamp(Math.min(
       (board.clientWidth - 96) / (bounds.right - bounds.left),
@@ -566,6 +589,7 @@ function fit() {
 }
 
 function jumpToSearchResult({ item, note }) {
+  if (item.node.hidden) organization.exitIsolation();
   const center = boardCenter();
   const fitScale = clamp(Math.min((board.clientWidth - 96) / item.width, (board.clientHeight - 88) / item.height), 0.01, 8);
   view.scale = Math.min(fitScale, Math.max(view.scale, 0.65));
@@ -585,6 +609,7 @@ function jumpToSearchResult({ item, note }) {
 function renderItem(item) {
   item.node.style.transform = 'translate(' + item.x + 'px,' + item.y + 'px)';
   item.node.style.width = item.width + 'px';
+  if (item.sectionId) organization.invalidate();
   item.node.style.height = item.height + 'px';
   if (item.type === 'text') item.media.style.fontSize = (item.width / 14) + 'px';
   if (item.type === 'image' && item.media.naturalHeight) {
@@ -1024,6 +1049,7 @@ function addItem(data, position, id = ++nextID) {
   const item = {
     ...data,
     id,
+    sectionId: organization.hasSection(data.sectionId) ? data.sectionId : undefined,
     width: data.width || (data.type === 'text' ? 240 : data.type === 'tiktok' ? 216 : 320),
     height: data.height || ({ text: 126, tiktok: 384, audio: 116, file: 126, model: 220, website: 202 }[data.type] || 180),
     loopPairs: data.loopPairs || [[0, 100]],
@@ -1054,6 +1080,7 @@ function addItem(data, position, id = ++nextID) {
   node.setAttribute('aria-label', item.name || 'Drawing');
   node.reference = item;
   item.node = node;
+  organization.restoreItemVisibility(item);
   const tags = { image: 'img', video: 'video', text: 'div', drawing: 'canvas', youtube: 'iframe', audio: 'section', file: 'section', model: 'canvas', website: 'section' };
   const media = document.createElement(usesVideoCanvas(item) ? 'canvas' : tags[item.type]);
   item.media = media;
@@ -1197,7 +1224,7 @@ function referenceSnapshot(item) {
   const sourcedMedia = type === 'image' ? isPinterestLink(path) :
     isVideo(item) && (isPinterestLink(path) || isXPostLink(path));
   return { type, path, x, y, width, height, points, stroke, lineWidth, opacity, shape, fill, outline,
-    loopPairs, activeLoopPair, loopEnabled, videoNotes, textColor, palette,
+    loopPairs, activeLoopPair, loopEnabled, videoNotes, textColor, palette, sectionId: item.sectionId,
     ...(type === 'website' && { name: item.name, thumbnail: item.thumbnail }),
     ...(sourcedMedia && { name: item.name, src: item.src, thumbnail: item.thumbnail }) };
 }
@@ -1398,9 +1425,11 @@ function setModelOrbit(item) {
 }
 
 function sceneSnapshot() {
+  const camera = organization.cameraForSave();
   return {
-    format: 'frame', version: 1, currentScale: view.scale,
-    translate: { translateX: view.x, translateY: view.y },
+    format: 'frame', version: 1, currentScale: camera.scale,
+    translate: { translateX: camera.x, translateY: camera.y },
+    ...organization.getData(),
     elements: items.map(referenceSnapshot),
   };
 }
@@ -1430,6 +1459,9 @@ function cloneGroup(group, distance) {
 
 function clearBoard() {
   boardSearch.reset();
+  boardRecovery.reset();
+  organization.exitIsolation();
+  organization.setData({});
   setSelection([]);
   for (const item of items) removeReference(item);
   items.length = 0;
@@ -1459,15 +1491,37 @@ async function open(path) {
     if (element('toast').textContent === message) element('toast').hidden = true;
   }
   if (!result) return false;
+  loadBoard(result);
+  return true;
+}
+
+function loadBoard(result) {
   clearBoard();
   boardPath = result.filePath;
   const scene = result.scene;
+  organization.setData(scene);
   Object.assign(view, { x: scene.translate.translateX, y: scene.translate.translateY, scale: scene.currentScale });
   for (const item of scene.elements) addItem(item);
   renderView();
   refreshDirty();
   if (scene.skipped) toast(scene.skipped + ' unsupported reference(s) could not be loaded.');
-  return true;
+}
+
+async function recoverBoard(id) {
+  if (busy || !await canReplace('Restore a recovery copy')) return false;
+  busy = true;
+  try {
+    const result = await api.openRecovery(id);
+    if (!result) return false;
+    loadBoard(result);
+    boardRecovery.restored(id);
+    revision = ++revisionCounter;
+    refreshDirty();
+    toast('Recovery copy opened. Save it as a new board.');
+    return true;
+  } finally {
+    busy = false;
+  }
 }
 
 async function save(saveAs = false) {
@@ -1483,6 +1537,7 @@ async function save(saveAs = false) {
   if (!result) return;
   boardPath = result;
   savedRevision = snapshotRevision;
+  if (revision === savedRevision) boardRecovery.saved();
   refreshDirty();
   toast('Board saved');
 }
@@ -1547,7 +1602,7 @@ function updateMarquee(start, position, base) {
   const max = worldPoint({ x: right, y: bottom });
   const next = new Set(base);
   for (const item of items) {
-    if (item.x <= max.x && item.x + item.width >= min.x && item.y <= max.y && item.y + item.height >= min.y) {
+    if (!item.node.hidden && item.x <= max.x && item.x + item.width >= min.x && item.y <= max.y && item.y + item.height >= min.y) {
       next.add(item);
     }
   }
@@ -1628,7 +1683,7 @@ function eraseBetween(start, end) {
   ctx.lineJoin = 'round';
   for (let index = items.length - 1; index >= 0; index--) {
     const item = items[index];
-    if (!item.drawingPath || Math.max(a.x, b.x) < item.x - radius || Math.min(a.x, b.x) > item.x + item.width + radius ||
+    if (item.node.hidden || !item.drawingPath || Math.max(a.x, b.x) < item.x - radius || Math.min(a.x, b.x) > item.x + item.width + radius ||
         Math.max(a.y, b.y) < item.y - radius || Math.min(a.y, b.y) > item.y + item.height + radius) continue;
     ctx.lineWidth = item.lineWidth * item.width + radius * 2;
     for (let step = 0; step <= steps; step++) {
@@ -1647,7 +1702,9 @@ function eraseBetween(start, end) {
 }
 
 board.addEventListener('pointerdown', event => {
-  if (event.target.closest('button, #loop-panel, .tool-shelf, .board-actions, [contenteditable], .audio-controls, .model-canvas.orbiting, .video-card-controls, .video-note-popover') || ![0, 1].includes(event.button) || gesture) return;
+  const section = tool === 'select' && event.target.closest('.section-handle')?.dataset.section;
+  const control = event.target.closest('button, #loop-panel, .tool-shelf, .board-actions, [contenteditable], .audio-controls, .model-canvas.orbiting, .video-card-controls, .video-note-popover');
+  if (control && !section || ![0, 1].includes(event.button) || gesture) return;
   if (editingNote) finishNote();
   board.focus({ preventScroll: true });
   const point = screenPoint(event);
@@ -1673,6 +1730,9 @@ board.addEventListener('pointerdown', event => {
     kind = 'shape';
   } else if (tool === 'eraser') {
     kind = 'erase';
+  } else if (section) {
+    kind = 'section-move';
+    setSelection(organization.members(section));
   } else if (item && corner && selected.size === 1) {
     kind = 'resize';
   } else if (item) {
@@ -1682,13 +1742,13 @@ board.addEventListener('pointerdown', event => {
     kind = 'marquee';
     if (!additive) setSelection([]);
   }
-  const positions = kind === 'move' || kind === 'resize'
+  const positions = ['move', 'resize', 'section-move'].includes(kind)
     ? Array.from(selected, item => ({ item, x: item.x, y: item.y, width: item.width, height: item.height }))
     : [];
   gesture = {
     kind, corner, pointer: event.pointerId, start: point, item, additive, base, positions,
     viewX: view.x, viewY: view.y, viewScale: view.scale, moved: false,
-    before: ['move', 'resize', 'erase'].includes(kind) ? historyState() : null,
+    before: ['move', 'resize', 'erase', 'section-move'].includes(kind) ? historyState() : null,
   };
   if (kind === 'ink' || kind === 'shape') Object.assign(gesture, startDrawing(point));
   if (kind === 'erase') eraseBetween(point, point);
@@ -1727,7 +1787,7 @@ board.addEventListener('pointermove', event => {
     renderView();
   } else if (gesture.kind === 'marquee') {
     updateMarquee(gesture.start, point, gesture.additive ? gesture.base : []);
-  } else if (gesture.kind === 'move') {
+  } else if (gesture.kind === 'move' || gesture.kind === 'section-move') {
     for (const position of gesture.positions) {
       position.item.autoSize = false;
       position.item.x = position.x + dx / view.scale;
@@ -2294,7 +2354,7 @@ function setPlayback(item, playing) {
 
 function syncVideoPlayback(item) {
   if (!isVideo(item) || item.videoFailed || !item.node.isConnected) return;
-  const visible = item.videoVisible && !document.hidden;
+  const visible = item.videoVisible && !item.node.hidden && !document.hidden;
   const singleSelected = gesture?.kind !== 'marquee' && selected.size === 1 && selected.has(item);
   const active = visible && (item.videoHovered || singleSelected || item.marqueePlayback && !item.videoPaused);
   const playing = active && !item.videoPaused;
@@ -2881,6 +2941,31 @@ async function run(action, value) {
         break;
       case 'fit': fit(); break;
       case 'find': boardSearch.open(); break;
+      case 'motion-review': {
+        const clips = items.filter(item => selected.has(item));
+        if (!clips.length || clips.length > 2 || clips.some(item => item.type !== 'video' || item.videoFailed)) {
+          toast('Choose one or two local or direct-link video clips.');
+          break;
+        }
+        const playing = clips.filter(item => item.playing);
+        playing.forEach(item => setPlayback(item, false));
+        motionReview.open(clips, () => playing.forEach(item => {
+          if (items.includes(item)) setPlayback(item, true);
+        }));
+        break;
+      }
+      case 'organize': organization.open(); break;
+      case 'board-health': await boardHealth.open(); break;
+      case 'show-recovery':
+        if (healthDialog.open) healthDialog.close();
+        await boardRecovery.open();
+        break;
+      case 'isolate':
+        if (organizer.open) organizer.close();
+        organization.toggleIsolation();
+        items.forEach(syncVideoPlayback);
+        board.focus({ preventScroll: true });
+        break;
       case 'canvas-only': toggleCanvasOnly(); break;
       case 'zoom-in': zoom(view.scale * 1.25); break;
       case 'zoom-out': zoom(view.scale / 1.25); break;
@@ -2945,7 +3030,7 @@ const modifierActions = {
   l: 'open', n: 'new', o: 'open', s: 'save', w: 'close', m: 'minimize', h: 'help', z: 'undo', y: 'redo',
 };
 const keyActions = { v: 'select', h: 'hand', p: 'pen', m: 'marker', e: 'eraser', s: 'shape-tool', t: 'note', f: 'fit', i: 'loop-set-start', o: 'loop-set-end', delete: 'delete', backspace: 'delete', '+': 'zoom-in', '=': 'zoom-in', '-': 'zoom-out', '0': 'zoom-reset' };
-const shiftedActions = { f: 'maximize', h: 'canvas-only', s: 'save-as', z: 'redo' };
+const shiftedActions = { f: 'maximize', h: 'canvas-only', i: 'isolate', s: 'save-as', z: 'redo' };
 document.addEventListener('keydown', event => {
   const key = event.key.toLowerCase();
   const modifier = isMac ? event.metaKey : event.ctrlKey;
@@ -2974,6 +3059,10 @@ document.addEventListener('keydown', event => {
     return;
   }
   if (key === 'escape') {
+    if (organization.exitIsolation()) {
+      event.preventDefault();
+      return;
+    }
     if (document.body.classList.contains('canvas-only')) {
       event.preventDefault();
       run('canvas-only');
@@ -3092,3 +3181,4 @@ api.onFilesDropped?.(({ paths, x, y }) => run('drop', { files: paths, point: scr
 api.getWindowState().then(refreshWindow).catch(error => toast(error.message));
 renderView();
 refreshStatus();
+boardRecovery.offer(() => !busy && !items.length && !document.querySelector('dialog[open]'));

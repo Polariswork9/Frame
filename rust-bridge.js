@@ -68,6 +68,12 @@
     selectBoard: () => call('select-board'),
     openBoard: path => call('open-board', { path }),
     saveBoard: (path, scene, saveAs) => request('save-board', { path, scene, saveAs }),
+    inspectBoard: (path, scene) => request('board-health', { path, scene }),
+    writeRecovery: (title, scene) => request('recovery-write', { title, scene }),
+    clearRecovery: () => request('recovery-clear'),
+    listRecovery: () => request('recovery-list'),
+    openRecovery: id => call('recovery-open', { id }),
+    discardRecovery: id => request('recovery-discard', { id }),
     selectMedia: () => call('select-media'),
     dropFiles: async files => {
       const paths = typeof files[0] === 'string' ? files : await dropPaths(files);

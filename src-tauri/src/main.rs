@@ -3,6 +3,7 @@
 mod board_bundle;
 mod model_assets;
 mod pinterest;
+mod recovery;
 mod scene;
 mod transfers;
 mod web_video;
@@ -17,7 +18,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::{
-        Mutex,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -37,6 +38,7 @@ struct Runtime {
     package_cache: PathBuf,
     transfers: Mutex<HashMap<Uuid, transfers::Transfer>>,
     client: reqwest::Client,
+    recovery: Option<Arc<recovery::Recovery>>,
 }
 
 fn err(error: impl std::fmt::Display) -> String {
@@ -169,13 +171,25 @@ async fn open_board(app: &AppHandle, state: &Runtime, path: PathBuf) -> Result<V
             .allow_directory(folder, true)
             .map_err(err)?;
     }
-    let elements = board_items(
+    let response = board_response(
         app,
         state,
         &data,
         extracted.as_deref().or_else(|| path.parent()),
+        Some(&path),
     )?;
     remember(state, &path);
+    Ok(response)
+}
+
+fn board_response(
+    app: &AppHandle,
+    state: &Runtime,
+    data: &Value,
+    directory: Option<&Path>,
+    path: Option<&Path>,
+) -> Result<Value, String> {
+    let elements = board_items(app, state, data, directory)?;
     let skipped = data["elements"]
         .as_array()
         .map_or(0, Vec::len)
@@ -186,6 +200,8 @@ async fn open_board(app: &AppHandle, state: &Runtime, path: PathBuf) -> Result<V
         .clamp(0.01, 8.0);
     Ok(json!({"filePath":path, "scene":{
         "elements":elements, "skipped":skipped, "currentScale":scale,
+        "sections":scene::board_organization(data, "sections"),
+        "savedViews":scene::board_organization(data, "savedViews"),
         "translate":{
             "translateX":data["translate"]["translateX"].as_f64().unwrap_or(0.0),
             "translateY":data["translate"]["translateY"].as_f64().unwrap_or(0.0)
@@ -653,6 +669,10 @@ async fn frame_request(
                         || discard(&window, "Close without saving").await
                     {
                         state.closing.store(true, Ordering::Relaxed);
+                        if let Some(recovery) = state.recovery.clone() {
+                            let _ = tauri::async_runtime::spawn_blocking(move || recovery.close())
+                                .await;
+                        }
                         web_video::close_all(app);
                         window.close().map_err(err)?;
                     }
@@ -684,6 +704,72 @@ async fn frame_request(
         },
         "open-board" => open_board(app, state, PathBuf::from(input(&payload, "path"))).await,
         "save-board" => save_board(&window, state, payload).await,
+        "board-health" => {
+            let allowed = state.allowed.lock().map_err(err)?.clone();
+            let board = PathBuf::from(input(&payload, "path"));
+            let known = state.recent.lock().map_err(err)?.contains(&board);
+            tauri::async_runtime::spawn_blocking(move || {
+                let mut report = board_bundle::health(&payload["scene"], &allowed)?;
+                if known {
+                    report["archiveBytes"] = json!(fs::metadata(board).ok().map(|meta| meta.len()));
+                }
+                Ok(report)
+            })
+            .await
+            .map_err(err)?
+        }
+        "recovery-write" | "recovery-clear" | "recovery-list" | "recovery-open"
+        | "recovery-discard" => {
+            let store = state
+                .recovery
+                .clone()
+                .ok_or("Recovery is unavailable for this installation.")?;
+            let action = action.to_string();
+            let cache = state.package_cache.clone();
+            let allowed = if action == "recovery-write" {
+                state.allowed.lock().map_err(err)?.clone()
+            } else {
+                HashSet::new()
+            };
+            let result = tauri::async_runtime::spawn_blocking(move || -> Result<_, String> {
+                match action.as_str() {
+                    "recovery-write" => {
+                        store.write(
+                            payload["scene"].clone(),
+                            input(&payload, "title"),
+                            &allowed,
+                        )?;
+                        Ok((Value::Null, None))
+                    }
+                    "recovery-clear" => {
+                        store.clear()?;
+                        Ok((Value::Null, None))
+                    }
+                    "recovery-list" => Ok((json!(store.list()?), None)),
+                    _ => {
+                        let id = Uuid::parse_str(input(&payload, "id")).map_err(err)?;
+                        if action == "recovery-discard" {
+                            store.discard(id)?;
+                            Ok((Value::Null, None))
+                        } else {
+                            let (scene, folder) = store.restore(id, &cache)?;
+                            Ok((scene, Some(folder)))
+                        }
+                    }
+                }
+            })
+            .await
+            .map_err(err)??;
+            match result {
+                (scene, Some(folder)) => {
+                    app.asset_protocol_scope()
+                        .allow_directory(&folder, true)
+                        .map_err(err)?;
+                    board_response(app, state, &scene, Some(&folder), None)
+                }
+                (value, None) => Ok(value),
+            }
+        }
         "select-media" => {
             let files = AsyncFileDialog::new()
                 .set_parent(&window)
@@ -786,6 +872,7 @@ fn main() {
         .setup(move |app| {
             let origin = player_server().map_err(std::io::Error::other)?;
             let profile = app.path().app_local_data_dir()?;
+            let recovery = recovery::Recovery::new(&profile).ok().map(Arc::new);
             let recent = fs::read(profile.join("recent.json"))
                 .ok()
                 .and_then(|data| serde_json::from_slice(&data).ok())
@@ -800,6 +887,7 @@ fn main() {
                 profile,
                 package_cache: cache_path,
                 transfers: Mutex::default(),
+                recovery,
                 client: reqwest::Client::builder()
                     .timeout(Duration::from_secs(6))
                     .redirect(reqwest::redirect::Policy::none())

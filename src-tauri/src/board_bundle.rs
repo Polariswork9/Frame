@@ -18,14 +18,14 @@ fn elements_mut(data: &mut Value) -> Result<&mut Vec<Value>, String> {
         .ok_or_else(|| "This file is not a Frame board.".into())
 }
 
-fn external_reference(element: &Value) -> bool {
+pub(crate) fn external_reference(element: &Value) -> bool {
     let path = element["path"].as_str().unwrap_or_default();
     matches!(element["type"].as_str(), Some("text" | "drawing"))
         || path.starts_with("data:image/")
         || scene::web_url(path).is_some()
 }
 
-fn asset_name(name: &str) -> Result<PathBuf, String> {
+pub(crate) fn asset_name(name: &str) -> Result<PathBuf, String> {
     let mut segments = name.split('/');
     if segments.next() != Some("assets") {
         return Err(format!("Invalid packaged asset path: {name}"));
@@ -83,7 +83,7 @@ fn write_asset(zip: &mut ZipWriter<&mut File>, source: &Path, name: &str) -> Res
     Ok(())
 }
 
-fn add_media(zip: &mut ZipWriter<&mut File>, path: &Path) -> Result<String, String> {
+pub(crate) fn media_layout(path: &Path) -> Result<Vec<(PathBuf, String)>, String> {
     let mut files = vec![(path.to_path_buf(), path.to_path_buf())];
     files.extend(model_assets::dependencies(path)?);
 
@@ -99,15 +99,11 @@ fn add_media(zip: &mut ZipWriter<&mut File>, path: &Path) -> Result<String, Stri
             .parent()
             .ok_or("Linked model files must be on the same drive.")?;
     }
-    let prefix = format!("assets/{}", Uuid::new_v4());
     let mut locations = HashMap::new();
-    let mut main = String::new();
-    for (index, (source, location)) in files.into_iter().enumerate() {
+    let mut layout = Vec::new();
+    for (source, location) in files {
         let relative = location.strip_prefix(root).map_err(err)?;
-        let name = format!("{prefix}/{}", relative.to_string_lossy().replace('\\', "/"));
-        if index == 0 {
-            main.clone_from(&name);
-        }
+        let name = relative.to_string_lossy().replace('\\', "/");
         if let Some(existing) = locations.insert(name.to_lowercase(), source.clone()) {
             if fs::canonicalize(existing).map_err(err)? != fs::canonicalize(&source).map_err(err)? {
                 return Err(format!(
@@ -116,10 +112,70 @@ fn add_media(zip: &mut ZipWriter<&mut File>, path: &Path) -> Result<String, Stri
                 ));
             }
         } else {
-            write_asset(zip, &source, &name)?;
+            layout.push((source, name));
         }
     }
+    Ok(layout)
+}
+
+fn add_media(zip: &mut ZipWriter<&mut File>, path: &Path) -> Result<String, String> {
+    let prefix = format!("assets/{}", Uuid::new_v4());
+    let layout = media_layout(path)?;
+    let main = format!("{prefix}/{}", layout.first().ok_or("Missing media.")?.1);
+    for (source, name) in layout {
+        write_asset(zip, &source, &format!("{prefix}/{name}"))?;
+    }
     Ok(main)
+}
+
+pub(crate) fn health(data: &Value, allowed: &HashSet<PathBuf>) -> Result<Value, String> {
+    let elements = data["elements"].as_array().ok_or("Invalid board.")?;
+    let mut inspected = HashSet::new();
+    let mut local = Vec::new();
+    let mut online = Vec::new();
+    let mut missing = Vec::new();
+    let mut bytes = 0_u64;
+    for element in elements {
+        if matches!(element["type"].as_str(), Some("text" | "drawing")) {
+            continue;
+        }
+        let path = element["path"].as_str().unwrap_or_default();
+        if scene::web_url(path).is_some() {
+            online.push(path);
+            continue;
+        }
+        if path.starts_with("data:image/") {
+            bytes = bytes.saturating_add(path.len() as u64);
+            local.push(serde_json::json!({ "path": "Clipboard image", "bytes": path.len() }));
+            continue;
+        }
+        let source = Path::new(path);
+        if !inspected.insert(source) {
+            continue;
+        }
+        let result = (|| {
+            if !allowed.contains(source) || !source.is_file() {
+                return Err("File is missing or unavailable.".to_owned());
+            }
+            media_layout(source)?
+                .into_iter()
+                .try_fold(0_u64, |size, (file, _)| {
+                    Ok(size.saturating_add(fs::metadata(file).map_err(err)?.len()))
+                })
+        })();
+        match result {
+            Ok(size) => {
+                bytes = bytes.saturating_add(size);
+                local.push(serde_json::json!({ "path":path, "bytes":size }));
+            }
+            Err(reason) => {
+                missing.push(serde_json::json!({ "path":path, "reason":reason }));
+            }
+        }
+    }
+    Ok(
+        serde_json::json!({ "local":local, "online":online, "missing":missing, "estimatedBytes":bytes }),
+    )
 }
 
 pub fn save(path: &Path, mut data: Value, allowed: &HashSet<PathBuf>) -> Result<(), String> {
