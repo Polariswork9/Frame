@@ -556,8 +556,12 @@ fn popup(window: &WebviewWindow, state: &Runtime, value: &Value) -> Result<(), S
         if options["selected"].as_bool() == Some(true) {
             menu = menu
                 .text("copy", "Copy references")
-                .text("duplicate", "Duplicate references")
-                .text("delete", "Delete reference");
+                .text("duplicate", "Duplicate references");
+        }
+        if options["sectionSelected"].as_bool() == Some(true) {
+            menu = menu.text("delete", "Delete section");
+        } else if options["selected"].as_bool() == Some(true) {
+            menu = menu.text("delete", "Delete reference");
         }
         if options["replace"].as_bool() == Some(true) {
             menu = menu.text("replace-link", "Replace with link…");

@@ -1,6 +1,6 @@
 'use strict';
 
-function createBoardOrganization({ panel, layer, exitButton, view, getItems, getSelection, select, fit, center, renderView, history, changed, chooseColor }) {
+function createBoardOrganization({ panel, layer, exitButton, view, getItems, getSelection, getSelectedSection, select, fit, center, renderView, history, changed, chooseColor }) {
   const sectionList = panel.querySelector('#section-list');
   const viewList = panel.querySelector('#saved-view-list');
   let sections = [];
@@ -16,6 +16,19 @@ function createBoardOrganization({ panel, layer, exitButton, view, getItems, get
   }
 
   const sectionById = id => sections.find(section => section.id === id);
+  const selectSection = id => select(members(id), id);
+
+  function removeSection(id) {
+    if (!sectionById(id)) return;
+    const before = history();
+    sections = sections.filter(section => section.id !== id);
+    for (const item of getItems()) {
+      if (item.sectionId === id) item.sectionId = undefined;
+    }
+    if (getSelectedSection() === id) select([]);
+    changed(before);
+    if (panel.open) renderLists();
+  }
 
   function updateSection(id, changes) {
     sections = sections.map(section => section.id === id ? { ...section, ...changes } : section);
@@ -58,7 +71,7 @@ function createBoardOrganization({ panel, layer, exitButton, view, getItems, get
     sections = [...sections, section];
     const inside = getItems().filter(item => !item.node.hidden && contains(box, item));
     inside.forEach(item => { item.sectionId = section.id; });
-    select(inside);
+    select(inside, section.id);
     changed(before);
     requestAnimationFrame(() => editName(section.id));
   }
@@ -127,6 +140,7 @@ function createBoardOrganization({ panel, layer, exitButton, view, getItems, get
 
   function renderSections() {
     frame = 0;
+    const selectedSection = getSelectedSection();
     const visibleGroups = new Map();
     for (const item of getItems()) {
       if (!item.sectionId || item.node.hidden) continue;
@@ -154,7 +168,7 @@ function createBoardOrganization({ panel, layer, exitButton, view, getItems, get
         handle.className = 'ui-btn ui-btn--sm ui-btn--outline section-handle';
         handle.dataset.section = section.id;
         handle.title = 'Drag to move · Double-click to rename';
-        handle.addEventListener('click', event => { if (!event.detail) select(members(section.id)); });
+        handle.addEventListener('click', event => { if (!event.detail) selectSection(section.id); });
         handle.addEventListener('keydown', event => {
           if (event.key === 'F2') { event.preventDefault(); editName(section.id); }
         });
@@ -174,6 +188,9 @@ function createBoardOrganization({ panel, layer, exitButton, view, getItems, get
       }
       const handle = marker.querySelector('.section-handle');
       if (handle.textContent !== section.name) handle.textContent = section.name;
+      const selected = selectedSection === section.id;
+      marker.toggleAttribute('data-selected', selected);
+      handle.setAttribute('aria-pressed', String(selected));
       renderColor(marker, sectionColorPreview?.id === section.id ? sectionColorPreview.color : section.color);
       if (section.box && !marker.querySelector('.section-edge')) {
         for (const edge of ['n', 'e', 's', 'w']) {
@@ -265,7 +282,7 @@ function createBoardOrganization({ panel, layer, exitButton, view, getItems, get
       const go = button('Go to', () => {
         panel.close();
         exitIsolation();
-        select(group);
+        select(group, section.id);
         fit(section.box ? [section.box] : group);
       });
       go.disabled = !group.length && !section.box;
@@ -274,13 +291,7 @@ function createBoardOrganization({ panel, layer, exitButton, view, getItems, get
         sections = sections.map(entry => entry.id === section.id ? { ...entry, name } : entry);
         section = { ...section, name };
         changed(before);
-      }, [go, button('Remove', () => {
-        const before = history();
-        sections = sections.filter(entry => entry.id !== section.id);
-        group.forEach(item => { item.sectionId = undefined; });
-        changed(before);
-        renderLists();
-      })]);
+      }, [go, button('Remove', () => removeSection(section.id))]);
     }));
     viewList.replaceChildren(...savedViews.map(saved => row(saved, name => {
       const before = history();
@@ -342,7 +353,7 @@ function createBoardOrganization({ panel, layer, exitButton, view, getItems, get
     hasFixedSections: () => sections.some(section => section.box),
     sectionBox: id => sectionById(id)?.box,
     updateBox: (id, box) => updateSection(id, { box }),
-    createSection, editName, assignPosition, refreshMembers,
+    createSection, editName, assignPosition, refreshMembers, selectSection, removeSection,
     cameraForSave: () => isolation?.camera || view,
     invalidate, members, exitIsolation, toggleIsolation,
   };

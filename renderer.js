@@ -30,6 +30,7 @@ const isMac = navigator.platform.startsWith('Mac');
 const view = { x: 0, y: 0, scale: 1 };
 const items = [];
 let selected = new Set();
+let selectedSection = null;
 let selectionFrameUpdate = 0;
 let lastRepeatableEdit;
 let boardPath = null;
@@ -90,7 +91,7 @@ const boardSearch = createBoardSearch(searchDialog, { getItems: () => items, for
 const organizer = element('organizer');
 const organization = createBoardOrganization({
   panel: organizer, layer: element('section-layer'), exitButton: element('exit-isolation'),
-  view, getItems: () => items, getSelection: () => selected, select: setSelection,
+  view, getItems: () => items, getSelection: () => selected, getSelectedSection: () => selectedSection, select: setSelection,
   fit, center: boardCenter, renderView, history: historyState, changed, chooseColor: options => colorPicker.open(options),
 });
 const motionReview = createMotionReview(element('motion-review'), timeLabel);
@@ -163,8 +164,9 @@ function refreshStatus() {
   element('dirty').hidden = revision === savedRevision;
   const drawingHint = { pen: 'Draw on the canvas', marker: 'Highlight on the canvas', eraser: 'Drag over drawings to erase',
     shape: 'Drag to draw a ' + shape, note: 'Click the canvas to add a note', section: 'Drag to draw a section' }[tool];
-  element('board-status').textContent = drawingHint || (selected.size ? selected.size + ' selected' :
+  element('board-status').textContent = drawingHint || (selectedSection ? 'Section selected' : selected.size ? selected.size + ' selected' :
     items.length ? items.length + (items.length === 1 ? ' reference' : ' references') : '');
+  element('selection-delete-label').textContent = selectedSection ? 'Delete section' : 'Delete selection';
   element('selection-actions').hidden = !selected.size;
   if (!selected.size && selectionMenu.matches(':popover-open')) selectionMenu.hidePopover();
   const single = selected.size === 1 ? selected.values().next().value : null;
@@ -308,6 +310,7 @@ function historyState() {
   return {
     revision,
     selected: [...selected].map(item => item.id),
+    selectedSection,
     ...organization.getData(),
     items: items.map(itemState),
   };
@@ -360,7 +363,7 @@ function restoreHistory(from, to) {
   }
   items.forEach((item, index) => { item.node.style.zIndex = index; });
   const selection = new Set(snapshot.selected);
-  setSelection(items.filter(item => selection.has(item.id)));
+  setSelection(items.filter(item => selection.has(item.id)), snapshot.selectedSection);
   if (loopItem) {
     slider.noUiSlider.set(rangeOf(loopItem));
     refreshLoop();
@@ -369,7 +372,12 @@ function restoreHistory(from, to) {
   refreshDirty();
 }
 
-function setSelection(next) {
+function setSelection(next, sectionId = null) {
+  const section = sectionId && organization.hasSection(sectionId) ? sectionId : null;
+  if (selectedSection !== section) {
+    selectedSection = section;
+    organization.invalidate();
+  }
   const previous = selected;
   const former = selected.size === 1 ? selected.values().next().value : null;
   const playbackChanges = new Set();
@@ -2032,6 +2040,10 @@ async function save(saveAs = false) {
 }
 
 function deleteSelection() {
+  if (selectedSection) {
+    organization.removeSection(selectedSection);
+    return;
+  }
   if (!selected.size) return;
   const before = historyState();
   let index = 0;
@@ -2282,15 +2294,17 @@ board.addEventListener('pointerdown', event => {
     kind = 'erase';
   } else if (sectionId) {
     kind = sectionEdge ? 'section-resize' : 'section-move';
-    setSelection(organization.members(sectionId));
+    organization.selectSection(sectionId);
   } else if (selectionCorner && selected.size > 1) {
     kind = 'resize-selection';
+    if (selectedSection) setSelection(selected);
   } else if (item && (corner || edge) && selected.size === 1) {
     kind = 'resize';
   } else if (item) {
     kind = 'move';
     const group = individual ? [item] : [...includeGroups([item])];
     if (individual || !group.every(member => selected.has(member))) setSelection(additive ? [...selected, ...group] : group);
+    else if (selectedSection) setSelection(selected);
   } else {
     kind = 'marquee';
     if (!additive) setSelection([]);
@@ -2545,12 +2559,14 @@ board.addEventListener('contextmenu', event => {
   }
   if (event.target.closest('#loop-panel, [contenteditable], .model-canvas.orbiting, .model-actions, .video-card-controls, .video-note-popover')) return;
   const item = event.target.closest('.reference')?.reference;
-  if (item && !selected.has(item)) setSelection(includeGroups([item]));
+  const section = event.target.closest('.section-handle, .section-edge')?.dataset.section;
+  if (section) organization.selectSection(section);
+  else if (item && (selectedSection || !selected.has(item))) setSelection(includeGroups([item]));
   const single = selected.size === 1 ? [...selected][0] : null;
   contextReference = item || single;
   event.preventDefault();
   api.menu('item', {
-    x: event.clientX, y: event.clientY, selected: selected.size > 0,
+    x: event.clientX, y: event.clientY, selected: selected.size > 0, sectionSelected: Boolean(selectedSection),
     replace: Boolean(single),
     video: isVideo(single), snapshot: canCaptureFrame(single), note: single?.type === 'text',
     image: single?.type === 'image', compress: canCompress(single), exportSelection: Boolean(api.exportImage && selected.size),

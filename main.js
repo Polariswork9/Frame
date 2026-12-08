@@ -404,7 +404,9 @@ function start() {
         divider,
         command('Edit video loop…', 'trim', { visible: options.video === true }),
         command('Edit note…', 'note-edit', { visible: options.note === true }),
-        command('Delete reference', 'delete', { enabled: options.selected === true }),
+        command(options.sectionSelected ? 'Delete section' : 'Delete reference', 'delete', {
+          enabled: options.sectionSelected === true || options.selected === true,
+        }),
         command('Fit board to window', 'fit'),
       ];
       Menu.buildFromTemplate(kind === 'board' ? boardMenu : itemMenu).popup({
