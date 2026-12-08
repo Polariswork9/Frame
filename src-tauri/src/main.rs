@@ -6,6 +6,8 @@ mod pinterest;
 mod recovery;
 mod scene;
 mod transfers;
+#[cfg(windows)]
+mod updater;
 mod web_video;
 #[cfg(windows)]
 mod website_preview;
@@ -41,6 +43,10 @@ struct Runtime {
     transfers: Mutex<HashMap<Uuid, transfers::Transfer>>,
     client: reqwest::Client,
     recovery: Option<Arc<recovery::Recovery>>,
+    #[cfg(windows)]
+    startup_board: Mutex<Option<PathBuf>>,
+    #[cfg(windows)]
+    restart: Arc<Mutex<Option<updater::Restart>>>,
 }
 
 fn err(error: impl std::fmt::Display) -> String {
@@ -521,6 +527,10 @@ fn popup(window: &WebviewWindow, state: &Runtime, value: &Value) -> Result<(), S
             .text("save-as", "Save board as…")
             .separator()
             .text("board-health", "Board Health…");
+        #[cfg(windows)]
+        {
+            menu = menu.text("check-updates", "Check for updates…");
+        }
     } else {
         menu = menu
             .text("paste", "Paste")
@@ -533,6 +543,9 @@ fn popup(window: &WebviewWindow, state: &Runtime, value: &Value) -> Result<(), S
                 .text("copy", "Copy references")
                 .text("duplicate", "Duplicate references")
                 .text("delete", "Delete reference");
+        }
+        if options["replace"].as_bool() == Some(true) {
+            menu = menu.text("replace-link", "Replace with link…");
         }
         if options["video"].as_bool() == Some(true) {
             menu = menu.text("trim", "Edit video loop…");
@@ -700,6 +713,47 @@ async fn frame_request(
         }
         "discard" => Ok(json!(discard(&window, input(&payload, "action")).await)),
         "origin" => Ok(json!(state.player_origin)),
+        #[cfg(windows)]
+        "startup-board" => Ok(json!(state.startup_board.lock().map_err(err)?.take())),
+        #[cfg(windows)]
+        "check-update" => updater::check(input(&payload, "token").trim()).await,
+        #[cfg(windows)]
+        "install-update" => {
+            if state.dirty.load(Ordering::Acquire) || state.closing.load(Ordering::Acquire) {
+                return Err("Save your board before updating Frame.".into());
+            }
+            let board = payload["board"]
+                .as_str()
+                .map(PathBuf::from)
+                .filter(|path| path.is_file() && is_board(path));
+            let prepared = updater::prepare(
+                &state.profile,
+                input(&payload, "version"),
+                input(&payload, "token").trim(),
+            )
+            .await?;
+            if state.dirty.load(Ordering::Acquire) || state.closing.swap(true, Ordering::AcqRel) {
+                return Err("Save your board before updating Frame.".into());
+            }
+            let installed = tauri::async_runtime::spawn_blocking(move || prepared.install(board))
+                .await
+                .map_err(err)
+                .and_then(|result| result);
+            let restart = match installed {
+                Ok(restart) => restart,
+                Err(error) => {
+                    state.closing.store(false, Ordering::Release);
+                    return Err(error);
+                }
+            };
+            *state.restart.lock().map_err(err)? = Some(restart);
+            if let Some(recovery) = state.recovery.clone() {
+                let _ = tauri::async_runtime::spawn_blocking(move || recovery.close()).await;
+            }
+            close_previews(app);
+            app.exit(0);
+            Ok(Value::Null)
+        }
         "select-board" => match AsyncFileDialog::new()
             .set_parent(&window)
             .set_title("Open board")
@@ -907,6 +961,12 @@ async fn website_frame(window: WebviewWindow, id: u32) -> Result<tauri::ipc::Res
 }
 
 fn main() {
+    #[cfg(windows)]
+    let startup_board = updater::startup();
+    #[cfg(windows)]
+    let restart = Arc::new(Mutex::new(None));
+    #[cfg(windows)]
+    let pending_restart = restart.clone();
     let package_cache = tempfile::Builder::new()
         .prefix("frame-media-")
         .tempdir()
@@ -932,6 +992,10 @@ fn main() {
                 package_cache: cache_path,
                 transfers: Mutex::default(),
                 recovery,
+                #[cfg(windows)]
+                startup_board: Mutex::new(startup_board),
+                #[cfg(windows)]
+                restart: pending_restart,
                 client: reqwest::Client::builder()
                     .timeout(Duration::from_secs(6))
                     .redirect(reqwest::redirect::Policy::none())
@@ -996,5 +1060,14 @@ fn main() {
         .expect("Frame could not start");
     let exit_code = app.run_return(|_, _| {});
     drop(package_cache);
+    #[cfg(windows)]
+    if let Some(restart) = restart.lock().ok().and_then(|mut pending| pending.take()) {
+        if let Err(error) = restart.launch() {
+            rfd::MessageDialog::new()
+                .set_title("Frame update")
+                .set_description(error)
+                .show();
+        }
+    }
     std::process::exit(exit_code);
 }

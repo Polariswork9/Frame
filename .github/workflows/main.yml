@@ -18,3 +18,33 @@ jobs:
           name: Frame-Windows
           path: out/frame-*/*.zip
           if-no-files-found: error
+
+  github-release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: windows-portable
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Frame-Windows
+          path: portable
+      - name: Publish Windows portable
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FRAME_TAG: ${{ github.ref_name }}
+          FRAME_REPO: ${{ github.repository }}
+        run: |
+          if [[ ! "$FRAME_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            exit 0
+          fi
+          mapfile -t assets < <(find portable -type f -name "Frame-win32-x64-${FRAME_TAG#v}.zip")
+          test "${#assets[@]}" -eq 1
+          asset="${assets[0]}"
+          test -s "$asset"
+          if gh release view "$FRAME_TAG" --repo "$FRAME_REPO" >/dev/null 2>&1; then
+            gh release view "$FRAME_TAG" --repo "$FRAME_REPO" --json assets --jq '.assets[].name' | grep -Fx "$(basename "$asset")"
+            exit 0
+          fi
+          gh release create "$FRAME_TAG" "$asset" --repo "$FRAME_REPO" --verify-tag --title "Frame ${FRAME_TAG#v}" --generate-notes

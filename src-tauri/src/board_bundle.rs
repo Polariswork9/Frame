@@ -355,17 +355,13 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("Bad.frame");
         let mut archive = ZipWriter::new(File::create(&path).unwrap());
-        archive
-            .start_file(MANIFEST, SimpleFileOptions::default())
-            .unwrap();
+        let options = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+        archive.start_file(MANIFEST, options).unwrap();
         archive
             .write_all(br#"{"packageVersion":1,"elements":[]}"#)
             .unwrap();
         archive
-            .start_file(
-                "assets/test/../../../escaped.txt",
-                SimpleFileOptions::default(),
-            )
+            .start_file("assets/test/../../../escaped.txt", options)
             .unwrap();
         archive.write_all(b"must stay in archive").unwrap();
         drop(archive.finish().unwrap());

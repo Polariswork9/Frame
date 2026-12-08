@@ -48,6 +48,7 @@ const inkWidths = { pen: 'fine', marker: 'fine' };
 const strokeWidths = { pen: { fine: 3, wide: 6 }, marker: { fine: 16, wide: 24 } };
 const noteColors = {};
 const notePickers = { textColor: element('text-color'), noteFill: element('note-fill') };
+let noteColorPreview;
 let gesture;
 const dragReleases = new WeakSet();
 let windowGesture;
@@ -162,6 +163,7 @@ function refreshStatus() {
   paletteButton.title = paletteButton.dataset.tip = paletteLabel;
   paletteButton.setAttribute('aria-label', paletteLabel);
   element('compress-video').hidden = !canCompress(single);
+  element('replace-selection').hidden = !single;
   element('group-selection').hidden = !canGroup(selected);
   element('ungroup-selection').hidden = ![...selected].some(item => item.groupId);
   empty.hidden = items.length > 0 || organization.hasFixedSections() || Boolean(drawingHint);
@@ -194,7 +196,30 @@ function renderNoteColors(item) {
   else item.media.style.removeProperty('--note-fill');
 }
 
+function clearNoteColorPreview() {
+  if (!noteColorPreview) return;
+  const { item } = noteColorPreview;
+  item.media.removeAttribute('data-fill-preview');
+  renderNoteColors(item);
+  noteColorPreview = null;
+}
+
+function previewNoteColor(field, picker) {
+  setToolSwatch(picker, picker.value);
+  const item = selected.size === 1 ? selected.values().next().value : null;
+  if (item?.type !== 'text') return;
+  if (noteColorPreview && (noteColorPreview.item !== item || noteColorPreview.field !== field)) clearNoteColorPreview();
+  noteColorPreview = { item, field };
+  if (field === 'noteFill') {
+    item.media.dataset.fillPreview = '';
+    item.media.style.setProperty('--note-fill', picker.value);
+  } else {
+    item.media.style.color = picker.value;
+  }
+}
+
 function applyNoteColor(field, color) {
+  clearNoteColorPreview();
   noteColors[field] = color;
   setToolSwatch(notePickers[field], color);
   const item = selected.size === 1 ? selected.values().next().value : null;
@@ -288,8 +313,9 @@ function setSelection(next) {
   const playbackChanges = new Set();
   selected = new Set([...next].filter(item => !item.node.hidden));
   const single = selected.size === 1 ? selected.values().next().value : null;
+  if (noteColorPreview && noteColorPreview.item !== single) clearNoteColorPreview();
   for (const [field, picker] of Object.entries(notePickers)) {
-    const color = single?.type === 'text' ? single[field] : noteColors[field];
+    const color = noteColorPreview?.field === field ? picker.value : single?.type === 'text' ? single[field] : noteColors[field];
     setToolSwatch(picker, color || picker.defaultValue);
   }
   if (orbitItem && orbitItem !== single) setModelOrbit(null);
@@ -2101,6 +2127,7 @@ board.addEventListener('contextmenu', event => {
   event.preventDefault();
   api.menu('item', {
     x: event.clientX, y: event.clientY, selected: selected.size > 0,
+    replace: Boolean(single),
     video: isVideo(single), note: single?.type === 'text', image: single?.type === 'image', compress: canCompress(single),
     pinterest: Boolean(api.openWebsite && isPinterestLink(single?.path)),
     xPost: Boolean(api.openWebsite && isXPostLink(single?.path)),
@@ -2261,7 +2288,6 @@ function refreshVideoCard(item) {
     setIcon(item.videoCardPlay.firstElementChild, name.toLowerCase());
   }
   setRangeValue(item.videoCardScrub, position);
-  item.videoNoteTrack.style.setProperty('--video-position', position + '%');
   const label = available ? timeLabel(time) + ' / ' + timeLabel(item.duration) : '';
   if (item.videoCardTime.textContent !== label) {
     item.videoCardTime.textContent = label;
@@ -2370,7 +2396,6 @@ function mountVideoNotes(item, entries, overlay) {
 
 function renderVideoNotes(item) {
   const track = item.videoNoteTrack;
-  item.videoControls.toggleAttribute('data-has-notes', Boolean(item.videoNotes.length));
   track.replaceChildren();
   const duration = hasDuration(item) ? item.duration : Math.max(1, item.videoNotes.at(-1)?.time ?? 0);
   const groups = [];
@@ -2593,18 +2618,105 @@ function syncVideoPlayback(item) {
 }
 
 let linkRequest = 0;
-function showLinkEditor() {
+let linkReplacement;
+function showLinkEditor(replace) {
   linkRequest++;
-  element('editor-title').textContent = 'Add a link';
-  element('editor-submit').textContent = 'Add to board';
+  linkReplacement = replace;
+  element('editor-title').textContent = replace ? 'Replace with link' : 'Add a link';
+  element('editor-submit').textContent = replace ? 'Replace card' : 'Add to board';
   element('editor-submit').disabled = false;
   element('link-value').value = '';
   element('link-kind').value = '';
   element('link-kind').closest('label').hidden = !api.openWebsite;
   element('editor-error').hidden = true;
+  const notes = Boolean(replace?.videoNotes?.length);
+  const loop = isVideo(replace) && (!replace.loopEnabled || replace.loopPairs.length > 1 ||
+    replace.loopPairs.some(([start, end]) => start !== 0 || end !== 100));
+  element('replace-video-options').hidden = !notes && !loop;
+  for (const [input, available] of [[element('replace-keep-notes'), notes], [element('replace-keep-loop'), loop]]) {
+    input.closest('label').hidden = !available;
+    input.checked = false;
+  }
   dialog.showModal();
   element('link-value').focus();
 }
+
+const updatesDialog = element('updates-dialog');
+const updateToken = element('updates-token');
+const updatesAction = element('updates-action');
+const githubReleases = 'https://github.com/youngmin2k/Frame/releases';
+let offeredUpdate;
+let updateCheck = 0;
+let installingUpdate = false;
+
+async function openUpdates() {
+  if (!api.checkUpdate || updatesDialog.open) return;
+  updatesDialog.showModal();
+  await checkForUpdates();
+}
+
+async function checkForUpdates() {
+  const check = ++updateCheck;
+  offeredUpdate = null;
+  updatesAction.disabled = true;
+  updatesAction.textContent = 'Check again';
+  element('updates-progress').hidden = false;
+  element('updates-status').textContent = 'Checking GitHub…';
+  try {
+    const result = await api.checkUpdate(updateToken.value.trim());
+    if (!updatesDialog.open || check !== updateCheck) return;
+    element('updates-version').textContent = 'Installed version ' + result.current;
+    element('updates-version').hidden = false;
+    element('updates-auth').hidden = result.status !== 'sign-in';
+    offeredUpdate = result.update;
+    if (offeredUpdate) {
+      element('updates-status').textContent = 'Frame ' + offeredUpdate.version + ' is available · ' + fileSize(offeredUpdate.bytes);
+      updatesAction.textContent = 'Update and restart';
+    } else if (result.status === 'sign-in') {
+      element('updates-status').textContent = 'Frame releases are private. Sign in with GitHub CLI or use a token with read access to Frame.';
+    } else {
+      element('updates-status').textContent = 'Frame is up to date.';
+    }
+  } catch (error) {
+    if (updatesDialog.open && check === updateCheck) element('updates-status').textContent = error.message || String(error);
+  } finally {
+    if (check === updateCheck) {
+      updatesAction.disabled = false;
+      element('updates-progress').hidden = true;
+    }
+  }
+}
+
+element('updates-releases').addEventListener('click', () => api.openWebsite(githubReleases).catch(error => toast(String(error))));
+updatesDialog.addEventListener('cancel', event => { if (installingUpdate) event.preventDefault(); });
+updatesDialog.addEventListener('close', () => { updateCheck++; updateToken.value = ''; });
+element('updates-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  if (updatesAction.disabled) return;
+  if (!offeredUpdate) { await checkForUpdates(); return; }
+  installingUpdate = true;
+  updatesAction.disabled = true;
+  element('updates-close').disabled = true;
+  element('updates-progress').hidden = false;
+  try {
+    if (revision !== savedRevision) {
+      element('updates-status').textContent = 'Save your board to continue.';
+      await save();
+      if (revision !== savedRevision) return;
+      await api.markDirty(false);
+    }
+    element('updates-status').textContent = 'Downloading and verifying Frame ' + offeredUpdate.version + '…';
+    await api.installUpdate(offeredUpdate.version, updateToken.value.trim(), boardPath);
+    element('updates-status').textContent = 'Restarting Frame…';
+  } catch (error) {
+    element('updates-status').textContent = error.message || String(error);
+  } finally {
+    installingUpdate = false;
+    updatesAction.disabled = false;
+    element('updates-close').disabled = false;
+    element('updates-progress').hidden = true;
+  }
+});
 
 async function palettePixels(item) {
   await item.media.decode();
@@ -2882,17 +2994,24 @@ async function compressVideo(item, profile, onProgress, signal) {
   }
 }
 
-function replaceVideo(item, data) {
-  const before = historyState();
+function replaceReference(item, data, id) {
   const index = items.indexOf(item);
+  if (index < 0) throw new Error('The card is no longer on the canvas.');
+  const before = historyState();
+  if (loopItem === item) closeLoop();
   removeReference(item);
   items.splice(index, 1);
-  const replacement = addItem({ ...itemState(item), ...data, autoSize: false, centerOnLoad: false }, undefined, item.id);
+  const replacement = addItem({ ...data, x: item.x, y: item.y, width: item.width, height: item.height,
+    sectionId: item.sectionId, groupId: item.groupId, autoSize: false, centerOnLoad: false }, undefined, id);
   items.pop();
   items.splice(index, 0, replacement);
   items.forEach((entry, position) => { entry.node.style.zIndex = position; });
   setSelection([replacement]);
   changed(before);
+}
+
+function replaceVideo(item, data) {
+  replaceReference(item, { ...itemState(item), ...data }, item.id);
 }
 
 element('compression-form').addEventListener('submit', async event => {
@@ -3105,6 +3224,9 @@ function finishNote(cancel = false) {
 element('editor-form').addEventListener('submit', async event => {
   event.preventDefault();
   const token = ++linkRequest;
+  const replacement = linkReplacement;
+  const keepNotes = element('replace-keep-notes').checked;
+  const keepLoop = element('replace-keep-loop').checked;
   const submit = element('editor-submit');
   submit.disabled = true;
   element('editor-error').hidden = true;
@@ -3112,7 +3234,16 @@ element('editor-form').addEventListener('submit', async event => {
     const media = await api.resolveLink(element('link-value').value, element('link-kind').value || undefined);
     if (!media) throw new Error('Enter a valid website or media URL.');
     if (!dialog.open || token !== linkRequest) return;
-    addGroup([media]);
+    if (replacement) {
+      if ((keepNotes || keepLoop) && !isVideo(media)) throw new Error('Choose a video link or clear the video options.');
+      replaceReference(replacement, {
+        ...media,
+        ...(keepNotes && { videoNotes: replacement.videoNotes }),
+        ...(keepLoop && { loopPairs: replacement.loopPairs, activeLoopPair: replacement.activeLoopPair,
+          loopEnabled: replacement.loopEnabled }),
+      });
+    }
+    else addGroup([media]);
     dialog.close();
   } catch (error) {
     if (!dialog.open || token !== linkRequest) return;
@@ -3166,6 +3297,7 @@ async function run(action, value) {
         break;
       }
       case 'link': showLinkEditor(); break;
+      case 'replace-link': if (single) showLinkEditor(single); break;
       case 'open-pin': if (api.openWebsite && isPinterestLink(single?.path)) await api.openWebsite(single.path); break;
       case 'open-on-x': if (api.openWebsite && isXPostLink(single?.path)) await api.openWebsite(single.path); break;
       case 'note-edit': if (single?.type === 'text' && !editingNote) editNote(single); break;
@@ -3235,6 +3367,7 @@ async function run(action, value) {
       }
       case 'organize': organization.open(); break;
       case 'board-health': await boardHealth.open(); break;
+      case 'check-updates': await openUpdates(); break;
       case 'show-recovery':
         if (healthDialog.open) healthDialog.close();
         await boardRecovery.open();
@@ -3296,7 +3429,17 @@ element('ink-color').addEventListener('change', event => {
   run('color', event.target.value);
 });
 for (const [field, picker] of Object.entries(notePickers)) {
+  picker.addEventListener('input', () => previewNoteColor(field, picker));
   picker.addEventListener('change', () => applyNoteColor(field, picker.value));
+  picker.addEventListener('blur', () => {
+    const preview = noteColorPreview;
+    if (preview?.field !== field) return;
+    setTimeout(() => {
+      if (noteColorPreview !== preview) return;
+      clearNoteColorPreview();
+      setToolSwatch(picker, preview.item[field] || picker.defaultValue);
+    }, 0);
+  });
 }
 document.addEventListener('click', event => {
   const button = event.target.closest('button[data-action]');
@@ -3469,4 +3612,13 @@ api.onFilesDropped?.(({ paths, x, y }) => run('drop', { files: paths, point: scr
 api.getWindowState().then(refreshWindow).catch(error => toast(error.message));
 renderView();
 refreshStatus();
-boardRecovery.offer(() => !busy && !items.length && !document.querySelector('dialog[open]'));
+async function reopenAfterUpdate() {
+  try {
+    const path = await api.startupBoard?.();
+    if (path) await run('open-path', path);
+  } catch (error) {
+    toast(String(error));
+  }
+  await boardRecovery.offer(() => !busy && !items.length && !document.querySelector('dialog[open]'));
+}
+void reopenAfterUpdate();

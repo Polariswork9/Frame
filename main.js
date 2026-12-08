@@ -386,6 +386,7 @@ function start() {
         command('Duplicate references', 'duplicate', { enabled: options.selected === true }),
         command('Add media…', 'media'),
         command('Add link…', 'link'),
+        command('Replace with link…', 'replace-link', { visible: options.replace === true }),
         command('Add note…', 'note'),
         divider,
         command('Edit video loop…', 'trim', { visible: options.video === true }),

@@ -8,6 +8,7 @@ Frame là bảng tham chiếu đa phương tiện cho Windows, chạy trên Rust
 - Dán link Pinterest hoặc kéo Pin công khai từ trình duyệt để thêm ảnh và video được Pinterest cung cấp cho xem trước. Menu chuột phải có **Open Pin on Pinterest** để mở nguồn.
 - Dán link bài đăng X hoặc kéo link từ trình duyệt. Với bài công khai có video, Frame tự tạo thẻ video và giữ link nguồn trong menu **Open on X**.
 - Dán URL trang HTTPS để mở thẻ website. Auto detect giữ các trang có video nhúng dưới dạng website và nhận riêng URL video trực tiếp hoặc từ nền tảng hỗ trợ. Rê chuột lên thẻ để cuộn và bấm trong trang, hoặc bấm icon **Open link in browser** ở góc phải để mở trong trình duyệt. Kéo mép ngoài thẻ để di chuyển, giữ **Ctrl** khi cuộn để zoom canvas.
+- Chọn một thẻ rồi mở **More selection actions → Replace with link…** để thay nội dung bằng link khác. Frame giữ vùng đặt thẻ, thứ tự lớp, Group và Section. Khi thay video, có thể chọn giữ ghi chú ở các mốc giây và giữ cài đặt loop theo tỷ lệ timeline.
 - Xem ảnh, GIF, APNG, WebP động và video trực tiếp. Thẻ media có góc bo nhẹ. TIFF và PSD có thể tạo ảnh xem trước.
 - Chọn ảnh rồi dùng **Palette**. Frame lấy cả màu chủ đạo lẫn màu nhấn và lưu bộ màu cùng board. Bấm một màu để sao chép mã hex hoặc mở **Use palette colors** để dùng với công cụ vẽ. Bấm **Extract again** trong bảng màu để tính lại palette đã lưu. Với ảnh online, máy chủ cần cho phép trình duyệt đọc pixel.
 - Phát âm thanh ngay trên thẻ. Với mô hình glTF, GLB, OBJ, STL, PLY, FBX, 3MF hoặc USDZ tương thích, bấm **Orbit**, kéo để xoay và cuộn hoặc dùng nút zoom để phóng to mô hình. Bấm **Done** để quay về canvas.
@@ -28,7 +29,7 @@ Frame là bảng tham chiếu đa phương tiện cho Windows, chạy trên Rust
 - Bật **Shape** rồi bấm **Style** để đặt màu fill, màu viền và độ dày viền cho hình mới. Khi chọn một hình đã vẽ, nút **Edit shape style** chỉnh riêng hình đó.
 - Kéo chuột phải để di chuyển cửa sổ. Kéo chuột giữa hoặc giữ **Space** để di chuyển canvas. Cuộn hoặc giữ **Ctrl+Space** và kéo để thu phóng.
 - Chọn video rồi bấm **Loop** hoặc nhấp đúp để đặt hai mốc. Khả năng phát tệp phụ thuộc codec mà WebView2 hỗ trợ. Với video yêu cầu đăng nhập, có DRM hoặc bị giới hạn xem trước, thẻ video có nút **Open video page** để mở trang nguồn.
-- Rê chuột lên thẻ video để hiện **Play/Pause** và timeline. Kéo thanh tua tới khung hình cần ghi chú rồi bấm **Add note at playhead** ngay trên thẻ. Bấm vào một mốc đã đánh dấu để nhảy tới đó, xem hoặc chỉnh sửa ghi chú.
+- Rê chuột lên thẻ video để hiện **Play/Pause**, timeline và dấu ghi chú. Khi chỉ chọn thẻ, video phát với các nút ẩn. Kéo thanh tua tới khung hình cần ghi chú rồi bấm **Add note at playhead** ngay trên thẻ. Bấm vào một mốc để nhảy tới đó, xem hoặc chỉnh sửa ghi chú.
 - Chọn video cục bộ rồi mở **More selection actions → Compress video** để nén ở mức 1080p hoặc 720p. Frame chỉ thay clip trên bảng khi kết quả nhỏ hơn, giữ nguyên tệp nguồn, ghi chú và loop. Các video đã nén được lưu bên trong `.frame` khi bấm **Save**.
 
 **Save** và **Save As** lưu bảng cùng ảnh, video, audio, mô hình và các tệp nguồn cục bộ vào một file `.frame`. Để chia sẻ bảng, gửi file này và mở bằng Frame 2.1 trở lên. Frame giữ link video và các tài nguyên trực tuyến dưới dạng URL, nên nội dung đó cần Internet. Khi lưu bảng cũ hoặc bảng AnimRef `.purgif`, Frame đóng gói các tệp nguồn hiện có.
@@ -44,5 +45,7 @@ npm run package
 ```
 
 Bản portable nằm trong thư mục `out/frame-<version>/`. Mở trực tiếp `Frame.exe` trên máy có WebView2 Runtime. Bản Electron cũ vẫn có thể chạy bằng `npm run start:electron`.
+
+Từ Frame 2.7, dùng **Check for updates…** trong menu tên board để tải bản portable ổn định từ [GitHub Releases](https://github.com/youngmin2k/Frame/releases). Frame dùng GitHub CLI đã đăng nhập nếu có. Với repo riêng tư, bạn cũng có thể nhập token GitHub có quyền **Contents: Read-only** trên repo Frame. Khi cài, Frame xác minh SHA-256, thay `Frame.exe` trong thư mục hiện tại rồi mở lại board đã lưu.
 
 Frame phát triển từ [AnimRef](https://github.com/lettucegoblin/AnimRef) của lettucegoblin theo [giấy phép MIT](LICENSE).

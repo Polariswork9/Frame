@@ -159,6 +159,7 @@
         <button class="ui-menu-item" id="ungroup-selection" type="button" data-action="ungroup" hidden><i data-icon="ungroup"></i>Ungroup <kbd class="ui-kbd menu-key" id="ungroup-key">Ctrl Shift G</kbd></button>
         <button class="ui-menu-item" type="button" data-action="isolate"><i data-icon="fit"></i><span id="selection-isolation-label">Isolate selection</span></button>
         <div class="ui-separator" role="separator"></div>
+        <button class="ui-menu-item" id="replace-selection" type="button" data-action="replace-link" hidden><i data-icon="replace-link"></i>Replace with link…</button>
         <button class="ui-menu-item" type="button" data-action="duplicate"><i data-icon="copy"></i>Duplicate <kbd class="ui-kbd menu-key" id="duplicate-key">Ctrl D</kbd></button>
         <button class="ui-menu-item ui-menu-item--danger" type="button" data-action="delete"><i data-icon="trash"></i>Delete selection</button>
       </div>
@@ -257,8 +258,26 @@
       <header><h2 id="editor-title"></h2><button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost icon-button" type="button" data-action="dialog-close" title="Close" aria-label="Close"><i data-icon="close"></i></button></header>
       <label>URL<input class="ui-input" id="link-value" type="url" placeholder="https://…" autocomplete="off" spellcheck="false" required></label>
       <label>Add as <select class="ui-input" id="link-kind"><option value="">Auto detect</option><option value="webvideo">Video</option><option value="website">Website card</option></select></label>
+      <fieldset id="replace-video-options" hidden>
+        <legend>Keep on the new video</legend>
+        <label><input type="checkbox" id="replace-keep-notes">Timestamp notes</label>
+        <label><input type="checkbox" id="replace-keep-loop">Loop settings</label>
+      </fieldset>
       <p id="editor-error" role="alert" hidden></p>
       <div class="editor-actions"><button class="ui-btn ui-btn--sm ui-btn--outline button outline" type="button" data-action="dialog-close">Cancel</button><button class="ui-btn ui-btn--sm ui-btn--primary button primary" type="submit" id="editor-submit"></button></div>
+    </form>
+  </dialog>
+  <dialog class="ui-dialog" id="updates-dialog" aria-labelledby="updates-title">
+    <form id="updates-form" autocomplete="off">
+      <header><h2 id="updates-title">Frame updates</h2><button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" id="updates-close" type="button" data-action="dialog-close" aria-label="Close"><i data-icon="close"></i></button></header>
+      <p id="updates-version" class="board-tool-hint" hidden></p>
+      <p id="updates-status" role="status" aria-live="polite"></p>
+      <label id="updates-auth" hidden>GitHub read-only token<input class="ui-input" id="updates-token" type="password" autocomplete="new-password" spellcheck="false"></label>
+      <progress id="updates-progress" aria-label="Update progress" hidden></progress>
+      <div class="editor-actions">
+        <button class="ui-btn ui-btn--sm ui-btn--ghost" id="updates-releases" type="button">GitHub releases<i data-icon="open-link"></i></button>
+        <button class="ui-btn ui-btn--sm ui-btn--primary" id="updates-action" type="submit">Check again</button>
+      </div>
     </form>
   </dialog>
   <dialog class="ui-dialog" id="palette-dialog" aria-labelledby="palette-title">
