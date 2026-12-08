@@ -8,11 +8,13 @@ Frame là bảng tham chiếu đa phương tiện cho Windows, chạy trên Rust
 - Dán link Pinterest hoặc kéo Pin công khai từ trình duyệt để thêm ảnh và video được Pinterest cung cấp cho xem trước. Menu chuột phải có **Open Pin on Pinterest** để mở nguồn.
 - **Link → Website card** thêm một thẻ với địa chỉ, tiêu đề và ảnh đại diện khi trang cung cấp. Bấm **Open website** để mở trang trong trình duyệt.
 - Xem ảnh, GIF, APNG, WebP động và video trực tiếp. Thẻ media có góc bo nhẹ. TIFF và PSD có thể tạo ảnh xem trước.
-- Chọn ảnh rồi dùng **Extract color palette** để sao chép mã hex hoặc đưa màu vào công cụ vẽ. Với ảnh online, máy chủ cần cho phép trình duyệt đọc pixel. Nếu trang giới hạn, thêm tệp ảnh trực tiếp để trích màu.
+- Chọn ảnh rồi dùng **Extract color palette**. Bộ màu hiện trên thẻ ảnh và được lưu cùng board. Bấm một màu để sao chép mã hex hoặc mở **Use palette colors** để đưa màu vào công cụ vẽ. Với ảnh online, máy chủ cần cho phép trình duyệt đọc pixel.
 - Phát âm thanh ngay trên thẻ. Với mô hình glTF, GLB, OBJ, STL, PLY, FBX, 3MF hoặc USDZ tương thích, bấm **Orbit**, kéo để xoay và cuộn hoặc dùng nút zoom để phóng to mô hình. Bấm **Done** để quay về canvas.
 - Audio và video mặc định tắt tiếng. Video chạy khi rê chuột lên thẻ hoặc chọn riêng một video. Nút loa bật hoặc tắt âm thanh của từng thẻ.
 - PDF, bảng tính, phông chữ, lưu trữ, ảnh HEIC và Camera RAW hiện dưới dạng thẻ tệp. Thẻ văn bản, Markdown, CSV và mã nguồn có đoạn xem trước ngắn. **Open file** mở tệp trong ứng dụng mặc định.
 - Kéo từ vùng trống để quét chọn. Giữ **Shift** để chọn thêm. **Ctrl+D** nhân bản vùng chọn. **Ctrl+Z** hoàn tác, **Ctrl+Shift+Z** làm lại.
+- Các thẻ vừa chọn được đưa lên lớp trên cùng theo thứ tự sẵn có của cụm. Thứ tự lớp được lưu trong board và có thể hoàn tác.
+- Khi thả chuột sau khi quét chọn, các video trong vùng chọn tự phát nếu đang thấy trên canvas. Cuộn chúng ra khỏi khung nhìn để tạm dừng, hoặc bỏ chọn để kết thúc phát theo vùng quét.
 - Thanh công cụ ngang có nhóm **Pen**, **Shape** và **Text**. Nhấn **P** để vẽ bút, **M** cho marker, **E** để quét xóa nét và hình, **S** để vẽ hình và **T** để bấm lên canvas rồi gõ ghi chú. Nhấn **V** hoặc **Esc** để trở về chế độ chọn thẻ.
 - Khi bật công cụ, hàng tuỳ chọn phía trên cho phép đổi màu và độ dày nét của Pen hoặc Marker. Chọn một ghi chú để đổi màu ngay trong hàng tuỳ chọn **Text**.
 - Bật **Shape** rồi bấm **Style** để đặt màu fill, màu viền và độ dày viền cho hình mới. Khi chọn một hình đã vẽ, nút **Edit shape style** chỉnh riêng hình đó.

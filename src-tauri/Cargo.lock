@@ -1036,7 +1036,7 @@ dependencies = [
 
 [[package]]
 name = "frame"
-version = "2.2.3"
+version = "2.2.4"
 dependencies = [
  "arboard",
  "base64 0.22.1",

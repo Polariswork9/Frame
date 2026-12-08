@@ -352,6 +352,23 @@ pub fn items(
                     result["textColor"] = json!(color);
                 }
             }
+            if result["type"] == "image" {
+                let colors: Vec<_> = entry["palette"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .filter(|color| {
+                        color.len() == 7
+                            && color.starts_with('#')
+                            && color[1..].bytes().all(|byte| byte.is_ascii_hexdigit())
+                    })
+                    .take(6)
+                    .collect();
+                if !colors.is_empty() {
+                    result["palette"] = json!(colors);
+                }
+            }
             for dimension in ["x", "y", "width", "height"] {
                 if let Some(number) = entry
                     .get(dimension)

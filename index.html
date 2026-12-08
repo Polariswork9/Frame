@@ -55,29 +55,47 @@
     <canvas id="ink-preview" hidden></canvas>
     <div id="drop-target" hidden><i data-icon="plus"></i>Drop to add to your board</div>
     <div id="toast" class="ui-toast" role="status" hidden></div>
-    <section class="ui-card" id="loop-panel" aria-label="Video loop" hidden>
+    <section class="ui-card" id="loop-panel" aria-labelledby="loop-title" hidden>
       <div class="loop-top">
-        <div class="loop-title"><strong>Video loop</strong><span id="loop-source"></span></div>
-        <button id="loop-toggle" class="ui-btn ui-btn--sm ui-btn--outline button outline" data-action="loop-toggle" aria-pressed="true"><i data-icon="repeat"></i> Loop</button>
-        <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost icon-button" data-action="trim-close" title="Close video loop" aria-label="Close video loop"><i data-icon="close"></i></button>
+        <div class="loop-title"><h2 id="loop-title">Video loop</h2><span id="loop-source"></span></div>
+        <div class="ui-toolbar loop-actions">
+          <button id="loop-toggle" class="ui-btn ui-btn--sm ui-btn--ghost" data-action="loop-toggle" aria-pressed="true"><i data-icon="repeat"></i>Loop</button>
+          <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" data-action="trim-close" title="Close video loop" aria-label="Close video loop"><i data-icon="close"></i></button>
+        </div>
       </div>
       <div class="loop-timeline" id="loop-timeline">
-        <div class="loop-row"><span>Loop range</span><output id="loop-duration"></output></div>
-        <div id="loop-slider" aria-label="Loop start and end"></div>
-        <div class="loop-row"><label for="loop-scrub">Playhead</label><output id="loop-label" for="loop-scrub"></output></div>
-        <input id="loop-scrub" type="range" min="0" max="100" step="0.01" value="0">
+        <div class="loop-track">
+          <div class="loop-row"><span>Loop range</span><output class="ui-mono" id="loop-duration"></output></div>
+          <div id="loop-slider" aria-label="Loop start and end"></div>
+        </div>
+        <div class="loop-track">
+          <div class="loop-row"><label for="loop-scrub">Playhead</label><output class="ui-mono" id="loop-label" for="loop-scrub"></output></div>
+          <input class="ui-range media-range" id="loop-scrub" type="range" min="0" max="100" step="0.01" value="0">
+        </div>
       </div>
       <div class="loop-points">
-        <label class="loop-point">Start<input class="ui-input" id="loop-start" autocomplete="off" inputmode="decimal" placeholder="0:00.0"></label>
-        <button class="ui-btn ui-btn--sm ui-btn--outline button outline" data-action="loop-set-start" title="Set start to the playhead">Set start</button>
-        <label class="loop-point">End<input class="ui-input" id="loop-end" autocomplete="off" inputmode="decimal" placeholder="0:00.0"></label>
-        <button class="ui-btn ui-btn--sm ui-btn--outline button outline" data-action="loop-set-end" title="Set end to the playhead">Set end</button>
+        <div class="loop-point">
+          <label for="loop-start">Start</label>
+          <div class="ui-toolbar loop-point-controls">
+            <input class="ui-input ui-input--sm" id="loop-start" autocomplete="off" inputmode="decimal" placeholder="0:00.0">
+            <button class="ui-btn ui-btn--sm ui-btn--ghost" data-action="loop-set-start" title="Set start to the playhead" aria-label="Set start to the playhead">Set</button>
+          </div>
+        </div>
+        <div class="loop-point">
+          <label for="loop-end">End</label>
+          <div class="ui-toolbar loop-point-controls">
+            <input class="ui-input ui-input--sm" id="loop-end" autocomplete="off" inputmode="decimal" placeholder="0:00.0">
+            <button class="ui-btn ui-btn--sm ui-btn--ghost" data-action="loop-set-end" title="Set end to the playhead" aria-label="Set end to the playhead">Set</button>
+          </div>
+        </div>
       </div>
       <div class="loop-bottom">
-        <button class="ui-btn ui-btn--sm ui-btn--primary button primary" id="loop-play" data-action="play"><i data-icon="pause"></i><span>Pause</span></button>
-        <button class="ui-btn ui-btn--sm ui-btn--outline button outline" data-action="loop-replay" title="Play from loop start"><i data-icon="restart"></i> Play from start</button>
-        <button class="ui-btn ui-btn--sm ui-btn--ghost button" id="loop-add-note" data-action="video-note-new"><i data-icon="video-note"></i> Add note</button>
-        <button class="ui-btn ui-btn--sm ui-btn--ghost button loop-reset" data-action="loop-reset">Reset range</button>
+        <div class="ui-toolbar loop-actions" role="group" aria-label="Playback">
+          <button class="ui-btn ui-btn--sm ui-btn--primary" id="loop-play" data-action="play"><i data-icon="pause"></i><span>Pause</span></button>
+          <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" data-action="loop-replay" title="Play from loop start" aria-label="Play from loop start"><i data-icon="restart"></i></button>
+          <button class="ui-btn ui-btn--sm ui-btn--ghost" id="loop-add-note" data-action="video-note-new"><i data-icon="video-note"></i>Add note</button>
+        </div>
+        <button class="ui-btn ui-btn--sm ui-btn--ghost loop-reset" data-action="loop-reset">Reset range</button>
       </div>
     </section>
     <nav id="tool-shelf" class="ui-toolbar ui-popup tool-shelf" aria-label="Canvas tools" tabindex="0" aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown Home">
@@ -141,7 +159,7 @@
       <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost icon-button" data-action="help" title="Keyboard shortcuts" aria-label="Keyboard shortcuts"><i data-icon="help"></i></button>
     </div>
   </footer>
-  <dialog class="ui-dialog" id="editor">
+  <dialog class="ui-dialog" id="editor" aria-labelledby="editor-title">
     <form id="editor-form">
       <header><h2 id="editor-title"></h2><button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost icon-button" type="button" data-action="dialog-close" title="Close" aria-label="Close"><i data-icon="close"></i></button></header>
       <label>URL<input class="ui-input" id="link-value" type="url" placeholder="https://…" autocomplete="off" spellcheck="false" required></label>
@@ -189,11 +207,11 @@
       </header>
       <div class="shape-style-row">
         <label><input class="ui-checkbox" type="checkbox" id="shape-fill-on"> Fill</label>
-        <input class="ui-input" type="color" id="shape-fill-color" aria-label="Fill color">
+        <label class="tool-color"><input type="color" id="shape-fill-color" aria-label="Fill color"></label>
       </div>
       <div class="shape-style-row">
         <label><input class="ui-checkbox" type="checkbox" id="shape-outline-on"> Outline</label>
-        <input class="ui-input" type="color" id="shape-stroke-color" aria-label="Outline color">
+        <label class="tool-color"><input type="color" id="shape-stroke-color" aria-label="Outline color"></label>
       </div>
       <div class="shape-style-row">
         <label for="shape-stroke-width">Outline width</label>

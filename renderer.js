@@ -111,7 +111,11 @@ function refreshStatus() {
   element('open-loop').hidden = !isVideo(single);
   element('add-video-note').hidden = !isVideo(single);
   element('edit-shape-style').hidden = !single?.shape;
-  element('extract-palette').hidden = single?.type !== 'image';
+  const paletteButton = element('extract-palette');
+  paletteButton.hidden = single?.type !== 'image';
+  const paletteLabel = single?.palette?.length ? 'Image palette' : 'Extract color palette';
+  paletteButton.title = paletteButton.dataset.tip = paletteLabel;
+  paletteButton.setAttribute('aria-label', paletteLabel);
   element('compress-video').hidden = !canCompress(single);
   empty.hidden = items.length > 0 || Boolean(drawingHint);
   element('toolbar-media').classList.toggle('ui-btn--primary', empty.hidden);
@@ -203,6 +207,7 @@ function restoreHistory(from, to) {
       item.media.style.color = item.textColor || '';
     }
     if (item.type === 'drawing') paintDrawing(item);
+    if (item.type === 'image') renderImagePalette(item);
     if (isVideo(item)) {
       applyVideoSize(item, item.videoWidth, item.videoHeight);
       applyRange(item);
@@ -225,22 +230,43 @@ function restoreHistory(from, to) {
 function setSelection(next) {
   const previous = selected;
   const former = selected.size === 1 ? selected.values().next().value : null;
+  const playbackChanges = new Set();
   selected = new Set(next);
   const single = selected.size === 1 ? selected.values().next().value : null;
   setToolSwatch(element('text-color'), single?.textColor || textColor || '#f2f3eb');
   if (orbitItem && orbitItem !== single) setModelOrbit(null);
   for (const item of new Set([...previous, ...selected])) {
+    if (item.marqueePlayback && !selected.has(item)) {
+      item.marqueePlayback = false;
+      playbackChanges.add(item);
+    }
     item.node.classList.toggle('selected', selected.has(item));
     item.node.classList.toggle('single', selected.size === 1 && selected.has(item));
   }
   if (loopItem && (selected.size !== 1 || !selected.has(loopItem))) closeLoop();
   if (former !== single) {
     if (former?.videoNotePopover) former.videoNotePopover.hidden = true;
-    syncVideoPlayback(former);
-    syncVideoPlayback(single);
+    playbackChanges.add(former).add(single);
   }
+  playbackChanges.forEach(syncVideoPlayback);
   refreshShelfOptions(single);
   refreshStatus();
+}
+
+function bringSelectionToFront(before) {
+  if (!selected.size || items.slice(-selected.size).every(item => selected.has(item))) return false;
+  const snapshot = before ?? historyState();
+  const front = [];
+  const back = [];
+  for (const item of items) {
+    (selected.has(item) ? front : back).push(item);
+  }
+  back.concat(front).forEach((item, index) => {
+    items[index] = item;
+    item.node.style.zIndex = index;
+  });
+  changed(snapshot);
+  return true;
 }
 
 function setTool(next) {
@@ -941,6 +967,7 @@ function addItem(data, position, id = ++nextID) {
     loopEnabled: data.loopEnabled !== false,
     playing: false,
     videoPaused: false,
+    marqueePlayback: false,
     videoHovered: false,
     videoVisible: false,
     muted: true,
@@ -1079,9 +1106,13 @@ function addItem(data, position, id = ++nextID) {
     }
     media.src = item.src;
   }
-  if (item.type === 'audio' || isVideo(item)) mountSoundButton(item);
+  if (item.type === 'image') renderImagePalette(item);
   if (isVideo(item)) {
-    mountVideoNotes(item, data.videoNotes);
+    const overlay = document.createElement('div');
+    overlay.className = 'video-overlay';
+    node.append(overlay);
+    mountSoundButton(item, overlay);
+    mountVideoNotes(item, data.videoNotes, overlay);
     videoObserver.observe(node);
     node.addEventListener('pointerenter', event => {
       if (event.pointerType === 'touch') return;
@@ -1098,9 +1129,9 @@ function addItem(data, position, id = ++nextID) {
 }
 function referenceSnapshot(item) {
   const { type, path, x, y, width, height, points, stroke, lineWidth, opacity, shape, fill, outline,
-    loopPairs, activeLoopPair, loopEnabled, videoNotes, textColor } = item;
+    loopPairs, activeLoopPair, loopEnabled, videoNotes, textColor, palette } = item;
   return { type, path, x, y, width, height, points, stroke, lineWidth, opacity, shape, fill, outline,
-    loopPairs, activeLoopPair, loopEnabled, videoNotes, textColor,
+    loopPairs, activeLoopPair, loopEnabled, videoNotes, textColor, palette,
     ...(type === 'website' && { name: item.name, thumbnail: item.thumbnail }),
     ...((type === 'image' || isVideo(item)) && isPinterestLink(path) &&
       { name: item.name, src: item.src, thumbnail: item.thumbnail }) };
@@ -1171,13 +1202,14 @@ function mountAudio(item) {
   audio.addEventListener('error', () => showMediaError(item, 'This audio codec is unavailable.'));
   audio.src = item.src;
   item.media.append(audio);
+  mountSoundButton(item, item.node);
   item.disposeMedia = () => { audio.pause(); audio.removeAttribute('src'); audio.load(); };
 }
 
-function mountSoundButton(item) {
+function mountSoundButton(item, parent) {
   const button = document.createElement('button');
   button.type = 'button';
-  button.className = 'ui-btn ui-btn--sm ui-btn--icon media-sound';
+  button.className = 'ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost media-sound';
   button.setAttribute('aria-label', 'Sound for ' + item.name);
   const icon = document.createElement('i');
   button.append(icon);
@@ -1188,7 +1220,7 @@ function mountSoundButton(item) {
     applySound(item);
     refreshSoundButton(item);
   });
-  item.node.append(button);
+  parent.append(button);
   refreshSoundButton(item);
 }
 
@@ -1272,6 +1304,7 @@ function mountModelCard(item) {
         else {
           setTool('select');
           setSelection([item]);
+          bringSelectionToFront();
           setModelOrbit(item);
         }
       });
@@ -1666,9 +1699,22 @@ function finishGesture(event) {
       items.forEach((item, index) => { item.node.style.zIndex = index; });
       changed(completed.before);
     }
+  } else if (completed.kind === 'marquee') {
+    if (event.type === 'pointerup' && completed.moved) {
+      bringSelectionToFront();
+      for (const item of selected) {
+        if (!isVideo(item) || item.videoFailed || item.marqueePlayback) continue;
+        item.marqueePlayback = true;
+        setPlayback(item, true);
+      }
+    } else if (selected.size === 1) {
+      syncVideoPlayback(selected.values().next().value);
+    }
   } else if (completed.kind === 'move' && !completed.moved) {
     setSelection(completed.additive ? toggleSelected(completed.item, completed.base) : [completed.item]);
+    if (event.type === 'pointerup') bringSelectionToFront(completed.before);
   } else if (completed.moved && completed.before) {
+    if (completed.kind === 'move' && bringSelectionToFront(completed.before)) return;
     if (completed.kind === 'resize' && completed.item.type === 'drawing') paintDrawing(completed.item);
     if (completed.kind === 'resize' && isVideo(completed.item)) renderVideoNotes(completed.item);
     changed(completed.before);
@@ -1712,6 +1758,7 @@ board.addEventListener('contextmenu', event => {
   if (event.target.closest('#loop-panel, [contenteditable], .model-canvas.orbiting, .model-actions, .video-card-controls, .video-note-popover')) return;
   const item = event.target.closest('.reference')?.reference;
   if (item && !selected.has(item)) setSelection([item]);
+  if (item) bringSelectionToFront();
   const single = selected.size === 1 ? [...selected][0] : null;
   event.preventDefault();
   api.menu('item', {
@@ -1798,10 +1845,16 @@ function parseTime(input) {
   return parts.reduce((result, part) => result * 60 + Number(part), 0);
 }
 
+function setRangeValue(range, percent) {
+  range.value = percent;
+  range.style.setProperty('--value', percent);
+}
+
 function refreshPlayhead() {
   if (!hasDuration(loopItem)) return;
   const time = videoCardTime(loopItem);
-  if (!scrub.matches(':active')) scrub.value = clamp(time / loopItem.duration * 100, 0, 100);
+  if (!scrub.matches(':active')) setRangeValue(scrub, clamp(time / loopItem.duration * 100, 0, 100));
+  else scrub.style.setProperty('--value', scrub.value);
   element('loop-label').textContent = timeLabel(time);
   scrub.setAttribute('aria-valuetext', timeLabel(time));
 }
@@ -1868,7 +1921,7 @@ function refreshVideoCard(item) {
     item.videoCardPlay.setAttribute('aria-label', name + ' video');
     setIcon(item.videoCardPlay.firstElementChild, name.toLowerCase());
   }
-  item.videoCardScrub.value = position;
+  setRangeValue(item.videoCardScrub, position);
   item.videoNoteTrack.style.setProperty('--video-position', position + '%');
   const label = available ? timeLabel(time) + ' / ' + timeLabel(item.duration) : '';
   if (item.videoCardTime.textContent !== label) {
@@ -1883,7 +1936,10 @@ function refreshVideoCard(item) {
 
 function selectVideoForControl(item) {
   if (tool !== 'select') setTool('select');
-  if (selected.size !== 1 || !selected.has(item)) setSelection([item]);
+  if (!item.marqueePlayback && (selected.size !== 1 || !selected.has(item))) {
+    setSelection([item]);
+    bringSelectionToFront();
+  }
 }
 
 function flushVideoCardSeek(item) {
@@ -1895,7 +1951,7 @@ function flushVideoCardSeek(item) {
   if (item.node.isConnected && !item.videoFailed) seekVideo(item, percent);
 }
 
-function mountVideoControls(item) {
+function mountVideoControls(item, overlay) {
   const controls = document.createElement('div');
   controls.className = 'video-card-controls';
   controls.setAttribute('role', 'group');
@@ -1903,7 +1959,7 @@ function mountVideoControls(item) {
   const button = (label, iconName, action) => {
     const control = document.createElement('button');
     control.type = 'button';
-    control.className = 'ui-btn ui-btn--sm ui-btn--icon video-card-button';
+    control.className = 'ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost video-card-button';
     control.title = label;
     control.setAttribute('aria-label', label);
     const icon = document.createElement('i');
@@ -1921,10 +1977,11 @@ function mountVideoControls(item) {
     selectVideoForControl(item);
     showVideoNoteEditor(item);
   });
+  item.videoCardNote.classList.add('video-card-note');
   const timeline = document.createElement('div');
   timeline.className = 'video-card-timeline';
   const scrub = document.createElement('input');
-  scrub.className = 'video-card-scrub';
+  scrub.className = 'ui-range media-range video-card-scrub';
   scrub.type = 'range';
   scrub.min = '0';
   scrub.max = '100';
@@ -1951,11 +2008,12 @@ function mountVideoControls(item) {
   timeline.append(scrub, item.videoNoteTrack, output);
   controls.append(item.videoCardPlay, timeline, item.videoCardNote);
   item.videoControls = controls;
-  item.node.append(controls, item.videoNotePopover);
+  overlay.append(controls);
+  item.node.append(item.videoNotePopover);
   refreshVideoCard(item);
 }
 
-function mountVideoNotes(item, entries) {
+function mountVideoNotes(item, entries, overlay) {
   item.videoNotes = Array.isArray(entries) ? entries.flatMap(note => {
     if (!Number.isFinite(note?.time) || note.time < 0 || typeof note.text !== 'string' || !note.text.trim()) return [];
     return [{ id: typeof note.id === 'string' ? note.id : crypto.randomUUID(), time: note.time, text: note.text.slice(0, 1000) }];
@@ -1967,7 +2025,7 @@ function mountVideoNotes(item, entries) {
   item.videoNotePopover = document.createElement('div');
   item.videoNotePopover.className = 'ui-popup video-note-popover';
   item.videoNotePopover.hidden = true;
-  mountVideoControls(item);
+  mountVideoControls(item, overlay);
   renderVideoNotes(item);
 }
 
@@ -2011,6 +2069,7 @@ function openVideoNotes(item, notes) {
   setPlayback(item, false);
   setTool('select');
   setSelection([item]);
+  bringSelectionToFront();
   const popover = item.videoNotePopover;
   popover.replaceChildren();
   const header = document.createElement('div');
@@ -2157,7 +2216,8 @@ function setPlayback(item, playing) {
 function syncVideoPlayback(item) {
   if (!isVideo(item) || item.videoFailed || !item.node.isConnected) return;
   const visible = item.videoVisible && !document.hidden;
-  const active = visible && (item.videoHovered || (selected.size === 1 && selected.has(item)));
+  const singleSelected = gesture?.kind !== 'marquee' && selected.size === 1 && selected.has(item);
+  const active = visible && (item.videoHovered || singleSelected || item.marqueePlayback && !item.videoPaused);
   const playing = active && !item.videoPaused;
   if (usesVideoCanvas(item)) {
     const wantsIdle = visible && !active && !item.videoHasFrame && !item.videoPreviewDeferred;
@@ -2253,34 +2313,84 @@ function paletteColors(pixels) {
   return colors.map(channels => '#' + channels.map(channel => channel.toString(16).padStart(2, '0')).join(''));
 }
 
-let paletteRequest = 0;
-async function showPalette(item) {
-  const token = ++paletteRequest;
+function renderImagePalette(item) {
+  item.paletteBar?.remove();
+  if (!item.palette?.length) return;
+  const bar = document.createElement('div');
+  bar.className = 'ui-toolbar ui-popup image-palette';
+  bar.setAttribute('role', 'group');
+  bar.setAttribute('aria-label', 'Image palette');
+  for (const color of item.palette) {
+    const button = document.createElement('button');
+    const hex = color.toUpperCase();
+    button.type = 'button';
+    button.className = 'ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost image-swatch';
+    button.dataset.tip = button.title = 'Copy ' + hex;
+    button.setAttribute('aria-label', button.title);
+    button.style.setProperty('--swatch', color);
+    button.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(hex);
+        toast('Copied ' + hex);
+      } catch {
+        toast('Color ' + hex);
+      }
+    });
+    bar.append(button);
+  }
+  const options = document.createElement('button');
+  options.type = 'button';
+  options.className = 'ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost';
+  options.dataset.tip = options.title = 'Use palette colors';
+  options.setAttribute('aria-label', options.title);
+  const icon = document.createElement('i');
+  setIcon(icon, 'palette');
+  options.append(icon);
+  options.addEventListener('click', () => showPaletteOptions(item));
+  bar.append(options);
+  item.paletteBar = bar;
+  item.node.append(bar);
+}
+
+function showPaletteOptions(item) {
   const modal = element('palette-dialog');
   const swatches = element('palette-swatches');
-  const status = element('palette-status');
   swatches.replaceChildren();
-  status.textContent = 'Sampling image…';
-  status.hidden = false;
+  element('palette-status').hidden = true;
+  for (const color of item.palette) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'ui-btn ui-btn--ghost palette-swatch';
+    button.value = color;
+    button.style.setProperty('--swatch', color);
+    const sample = document.createElement('span');
+    const hex = document.createElement('code');
+    hex.textContent = color.toUpperCase();
+    button.append(sample, hex);
+    swatches.append(button);
+  }
   modal.showModal();
+}
+
+async function showPalette(item) {
+  if (item.palette?.length) return showPaletteOptions(item);
+  if (item.extractingPalette) return;
+  item.extractingPalette = true;
+  toast('Extracting image colors…', 0);
   try {
     const colors = paletteColors(await palettePixels(item));
-    if (token !== paletteRequest || !modal.open) return;
+    if (!item.node.isConnected) return;
     if (!colors.length) throw new Error('The image has no visible colors.');
-    status.hidden = true;
-    for (const color of colors) {
-      const button = document.createElement('button');
-      button.className = 'ui-btn ui-btn--outline palette-swatch';
-      button.value = color;
-      button.style.setProperty('--swatch', color);
-      const sample = document.createElement('span');
-      const hex = document.createElement('code');
-      hex.textContent = color.toUpperCase();
-      button.append(sample, hex);
-      swatches.append(button);
-    }
+    const before = historyState();
+    item.palette = colors;
+    renderImagePalette(item);
+    changed(before);
+    toast('Palette extracted');
   } catch (error) {
-    if (token === paletteRequest) status.textContent = error.message;
+    toast(error.message || String(error));
+  } finally {
+    item.extractingPalette = false;
+    if (element('toast').textContent === 'Extracting image colors…') element('toast').hidden = true;
   }
 }
 
@@ -2426,12 +2536,15 @@ function showShapeStyle(item = null) {
   const style = item ? { stroke: item.stroke, width: item.lineWidth * item.width, fill: item.fill, outline: item.outline !== false } : shapeStyle;
   element('shape-style-title').textContent = item ? 'Edit shape style' : 'New shape style';
   element('shape-fill-on').checked = Boolean(style.fill);
-  element('shape-fill-color').value = style.fill || '#d8fa75';
+  setToolSwatch(element('shape-fill-color'), style.fill || '#d8fa75');
   element('shape-outline-on').checked = style.outline;
-  element('shape-stroke-color').value = style.stroke;
+  setToolSwatch(element('shape-stroke-color'), style.stroke);
   element('shape-stroke-width').value = clamp(Number(style.width.toFixed(2)), 0.5, 64);
   element('shape-style-error').hidden = true;
   shapeDialog.showModal();
+}
+for (const picker of [element('shape-fill-color'), element('shape-stroke-color')]) {
+  picker.addEventListener('input', () => setToolSwatch(picker, picker.value));
 }
 
 element('shape-style-form').addEventListener('submit', event => {
