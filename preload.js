@@ -4,6 +4,7 @@ const invoke = (name, ...args) => ipcRenderer.invoke('frame:' + name, ...args);
 
 contextBridge.exposeInMainWorld('frame', {
   getWindowState: () => invoke('window-state'),
+  reportBug: () => invoke('report-bug'),
   windowAction: action => invoke('window-action', action),
   markDirty: value => invoke('dirty', value),
   confirmDiscard: action => invoke('discard', action),

@@ -103,6 +103,7 @@
     websiteSessionFrame: id => core.invoke('website_frame', { id }),
     controlWebsiteSession: (id, type, value) => request('website-live-control', { id, type, value }),
     openWebsite: link => request('open-website', { link }),
+    reportBug: () => request('report-bug'),
     checkUpdate: token => request('check-update', { token }),
     associateBoards: () => request('associate-boards'),
     installUpdate: (version, token, board) => request('install-update', { version, token, board }),

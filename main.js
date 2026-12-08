@@ -1,5 +1,5 @@
 const {
-  app, BrowserWindow, WebContentsView, clipboard, dialog, ipcMain, Menu, net, protocol, session,
+  app, BrowserWindow, WebContentsView, clipboard, dialog, ipcMain, Menu, net, protocol, session, shell,
 } = require('electron');
 const fs = require('node:fs/promises');
 const http = require('node:http');
@@ -296,6 +296,12 @@ function start() {
     });
 
     handle('window-state', windowState);
+    handle('report-bug', () => {
+      const url = new URL('https://github.com/youngmin2k/Frame/issues/new');
+      url.searchParams.set('body', '### Steps to reproduce\n\n1. \n2. \n\n### Expected behavior\n\n\n### What happened\n\n\n### Frame version\n\n' +
+        app.getVersion() + '\n\n### Screenshots or logs (optional)\n');
+      return shell.openExternal(url.href);
+    });
     handle('window-action', action => {
       if (action === 'minimize') mainWindow.minimize();
       if (action === 'maximize') {
@@ -378,7 +384,7 @@ function start() {
         divider, command('Undo', 'undo', { enabled: options.canUndo === true }),
         command('Redo', 'redo', { enabled: options.canRedo === true }),
         divider, command('Save board', 'save'), command('Save board as…', 'save-as'),
-        divider, command('Board Health…', 'board-health'),
+        divider, command('Organize board…', 'organize'), command('Board Health…', 'board-health'),
       ];
       const itemMenu = [
         command('Paste', 'paste'),

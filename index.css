@@ -38,7 +38,7 @@ i[data-icon] { display: inline-grid; place-items: center; flex: none; pointer-ev
   border-radius: var(--control-group-radius);
 }
 :is(.board-actions, .image-palette, .video-card-controls) > .ui-btn,
-.tool-options :is(.ui-btn, .tool-color),
+.tool-options :is(.ui-btn, .ui-input-group, .tool-color),
 .selection-style :is(.ui-btn, .ui-input, .tool-color),
 .shape-picker :is(.ui-btn, .ui-input),
 .status-menu > .ui-menu-item {
@@ -88,11 +88,14 @@ i[data-icon] { display: inline-grid; place-items: center; flex: none; pointer-ev
 .tool-shelf[data-options-below] .tool-options { inset-block: calc(100% + var(--ui-space-2)) auto; }
 .tool-options-group { display: flex; align-items: center; flex-wrap: wrap; gap: calc(var(--ui-space-1) / 2); }
 .tool-options-group + .tool-options-group { padding-inline-start: var(--ui-space-1); border-inline-start: 1px solid var(--ui-border); }
-.stroke-sample {
-  width: var(--ui-space-4); height: 2px;
-  background: currentColor; border-radius: var(--ui-radius-full); transform: rotate(-20deg);
+.ink-width-field {
+  inline-size: 4.5rem;
+  block-size: var(--ui-h-sm);
+  padding-inline: var(--ui-space-2);
+  gap: var(--ui-space-1);
+  font-size: var(--ui-text-sm);
 }
-[data-width="wide"] .stroke-sample { height: 5px; }
+.ink-width-field input { font-family: var(--ui-font-mono); text-align: end; user-select: text; }
 .ink-swatch::before {
   content: ""; width: var(--ui-space-4); aspect-ratio: 1;
   background: var(--swatch); border-radius: var(--ui-radius-full); border: 1px solid var(--ui-border);

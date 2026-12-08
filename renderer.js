@@ -55,8 +55,8 @@ let shelfOptions;
 let shelfDrag;
 let shelfPosition;
 const inkColors = { pen: '#d8fa75', marker: '#d8fa75' };
-const inkWidths = { pen: 'fine', marker: 'fine' };
-const strokeWidths = { pen: { fine: 3, wide: 6 }, marker: { fine: 16, wide: 24 } };
+const inkWidths = { pen: 3, marker: 16 };
+const inkWidthInput = element('ink-width');
 const noteColors = {};
 const notePickers = { textColor: element('text-color'), noteFill: element('note-fill') };
 const defaultNoteColors = Object.fromEntries(Object.entries(notePickers).map(([field, picker]) => [field, picker.value]));
@@ -214,13 +214,14 @@ function refreshInkOptions() {
   const picker = element('ink-color');
   setToolSwatch(picker, current);
   picker.disabled = erasing;
+  inkWidthInput.disabled = erasing;
+  inkWidthInput.value = inkWidths[inkTool] ?? '';
   for (const button of element('ink-modes').querySelectorAll('button')) {
     button.setAttribute('aria-pressed', String(button.dataset.action === inkTool));
   }
-  for (const button of element('ink-options').querySelectorAll('[data-color], [data-width]')) {
+  for (const button of element('ink-options').querySelectorAll('[data-color]')) {
     button.disabled = erasing;
-    const pressed = button.dataset.color === current || button.dataset.width === inkWidths[inkTool];
-    button.setAttribute('aria-pressed', String(!erasing && pressed));
+    button.setAttribute('aria-pressed', String(!erasing && button.dataset.color === current));
   }
 }
 
@@ -645,6 +646,7 @@ shelfTools.addEventListener('focusin', event => {
   if (shelfButtons.includes(event.target)) updateShelfTabStop(event.target);
 });
 shelf.addEventListener('keydown', event => {
+  if (event.target === inkWidthInput) return;
   const inOptions = event.target.closest('.tool-options');
   const below = shelf.hasAttribute('data-options-below');
   const towardsOptions = below ? 'ArrowDown' : 'ArrowUp';
@@ -2155,7 +2157,7 @@ function startDrawing(point) {
   const marker = tool === 'marker';
   const opacity = marker ? 0.38 : 1;
   const style = tool === 'shape' ? { ...shapeStyle, shape } : {
-    stroke: inkColors[tool], width: strokeWidths[tool][inkWidths[tool]], shape: null,
+    stroke: inkColors[tool], width: inkWidths[tool], shape: null,
   };
   if (style.shape === 'line') Object.assign(style, { fill: null, outline: true });
   inkPreview.width = Math.max(1, Math.round(board.clientWidth * ratio));
@@ -4248,12 +4250,6 @@ async function run(action, value) {
           videoNoteDialog.close();
         }
         break;
-      case 'ink-width':
-        if (inkTool !== 'eraser') {
-          inkWidths[inkTool] = value;
-          refreshInkOptions();
-        }
-        break;
       case 'color':
         if (inkTool !== 'eraser') {
           inkColors[inkTool] = value;
@@ -4277,6 +4273,7 @@ async function run(action, value) {
       }
       case 'organize': organization.open(); break;
       case 'board-health': await boardHealth.open(); break;
+      case 'report-bug': await api.reportBug(); break;
       case 'check-updates': await openUpdates(); break;
       case 'associate-boards':
         if (api.associateBoards) toast(await api.associateBoards() ? 'Windows now uses Frame for .frame boards.' :
@@ -4339,6 +4336,21 @@ async function run(action, value) {
 for (const button of document.querySelectorAll('[data-color]')) {
   button.style.setProperty('--swatch', button.dataset.color);
 }
+inkWidthInput.addEventListener('blur', () => {
+  if (inkWidthInput.disabled) return;
+  const width = inkWidthInput.valueAsNumber;
+  if (Number.isFinite(width)) {
+    inkWidths[inkTool] = clamp(width, Number(inkWidthInput.min), Number(inkWidthInput.max));
+  }
+  inkWidthInput.value = inkWidths[inkTool];
+});
+inkWidthInput.addEventListener('keydown', event => {
+  if (event.key !== 'Enter' && event.key !== 'Escape') return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (event.key === 'Escape') inkWidthInput.value = inkWidths[inkTool];
+  board.focus({ preventScroll: true });
+});
 element('ink-color').addEventListener('click', event => {
   const picker = event.currentTarget;
   colorPicker.open({
@@ -4378,7 +4390,7 @@ document.addEventListener('click', event => {
   const action = button.dataset.action;
   const menu = button.closest('.status-menu:popover-open');
   if (menu && action !== 'zoom-in' && action !== 'zoom-out') menu.hidePopover();
-  run(action, button.dataset.color || button.dataset.shape || button.dataset.width || button);
+  run(action, button.dataset.color || button.dataset.shape || button);
 });
 selectionMenu.addEventListener('beforetoggle', event => {
   if (event.newState === 'open') element('selection-isolation-label').textContent =

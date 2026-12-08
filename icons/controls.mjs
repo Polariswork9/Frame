@@ -1,6 +1,6 @@
 import {
-  createElement, AlignCenter, AlignLeft, AlignRight, ArrowUpRight, Bold, Camera, ChevronDown, ChevronUp, Circle, CircleHelp, Clapperboard, Copy, Diamond, Download, Ellipsis, Eraser, Focus, FolderOpen,
-  BringToFront, Globe, Group, Highlighter, ImagePlus, Link2, Maximize, MessageSquarePlus, Minimize, Minus, Minimize2, Paintbrush, Palette, PanelsTopLeft, PanelTopClose, PanelTopOpen, Pause, Pencil, Pin, Pipette, Play, Plus, SendToBack,
+  createElement, AlignCenter, AlignLeft, AlignRight, ArrowUpRight, Bold, Bug, Camera, ChevronDown, ChevronUp, Circle, CircleHelp, Clapperboard, Copy, Diamond, Download, Ellipsis, Eraser, Focus, FolderOpen,
+  BringToFront, Globe, Group, Highlighter, ImagePlus, Link2, Maximize, MessageSquarePlus, Minimize, Minus, Minimize2, Paintbrush, Palette, PanelTopClose, PanelTopOpen, Pause, Pencil, Pin, Pipette, Play, Plus, SendToBack,
   RectangleHorizontal, Repeat2, Replace, RotateCw, Save, Search, Shapes, ShieldCheck, SkipBack, Trash2, Type, Volume2, VolumeX, X,
   SquareLetterS, StepBack, StepForward, Triangle, Ungroup, ZoomIn, ZoomOut,
 } from 'lucide';
@@ -24,7 +24,7 @@ const controls = {
   'zoom-in': ZoomIn, 'zoom-out': ZoomOut,
   'hide-interface': PanelTopClose, 'show-interface': PanelTopOpen,
   search: Search, up: ChevronUp,
-  organization: PanelsTopLeft, group: Group, ungroup: Ungroup,
+  bug: Bug, group: Group, ungroup: Ungroup,
   section: SquareLetterS,
   'layer-front': BringToFront, 'layer-back': SendToBack,
   'motion-review': Clapperboard,

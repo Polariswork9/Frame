@@ -147,9 +147,11 @@
           <button type="button" class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" data-action="marker" aria-pressed="false" aria-label="Marker" title="Marker (M)"><i data-icon="marker"></i></button>
           <button type="button" class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" data-action="eraser" aria-pressed="false" aria-label="Eraser" title="Eraser (E)"><i data-icon="eraser"></i></button>
         </div>
-        <div class="tool-options-group" role="group" aria-label="Stroke width">
-          <button type="button" class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" data-action="ink-width" data-width="fine" aria-pressed="true" aria-label="Fine stroke" title="Fine stroke"><span class="stroke-sample" aria-hidden="true"></span></button>
-          <button type="button" class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" data-action="ink-width" data-width="wide" aria-pressed="false" aria-label="Wide stroke" title="Wide stroke"><span class="stroke-sample" aria-hidden="true"></span></button>
+        <div class="tool-options-group">
+          <label class="ui-input-group ui-input--sm ink-width-field" title="Stroke width (0.5–64 px)">
+            <input id="ink-width" type="number" min="0.5" max="64" step="any" value="3" inputmode="decimal" aria-label="Stroke width in pixels">
+            <span class="ui-input-group-text" aria-hidden="true">px</span>
+          </label>
         </div>
         <div class="tool-options-group ink-colors" role="group" aria-label="Drawing color">
           <button type="button" class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost ink-swatch" data-action="color" data-color="#d8fa75" aria-pressed="true" aria-label="Lime" title="Lime"></button>
@@ -197,9 +199,9 @@
         <button class="ui-menu-item ui-menu-item--danger" type="button" data-action="delete"><i data-icon="trash"></i>Delete selection</button>
       </div>
     </div>
-    <div class="status-right" role="group" aria-label="Canvas view">
+    <div class="status-right" role="group" aria-label="Canvas controls">
       <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" id="find-on-canvas" type="button" data-action="find" aria-label="Find on canvas" aria-haspopup="dialog"><i data-icon="search"></i></button>
-      <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" type="button" data-action="organize" title="Sections and saved views" aria-label="Sections and saved views" aria-haspopup="dialog"><i data-icon="organization"></i></button>
+      <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" type="button" data-action="report-bug" title="Bug report (opens GitHub)" aria-label="Bug report"><i data-icon="bug"></i></button>
       <button class="ui-btn ui-btn--sm ui-btn--ghost" id="zoom" type="button" popovertarget="view-menu" title="View and zoom"><span class="ui-mono">100%</span><i data-icon="chevron"></i></button>
       <div class="ui-popup status-menu" id="view-menu" popover data-side="top" role="group" aria-label="View and zoom">
         <button class="ui-menu-item" type="button" data-action="fit"><i data-icon="fit"></i>Fit board <kbd class="ui-kbd menu-key">F</kbd></button>

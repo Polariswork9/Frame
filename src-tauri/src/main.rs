@@ -537,6 +537,7 @@ fn popup(window: &WebviewWindow, state: &Runtime, value: &Value) -> Result<(), S
             .text("save", "Save board")
             .text("save-as", "Save board as…")
             .separator()
+            .text("organize", "Organize board…")
             .text("board-health", "Board Health…");
         #[cfg(windows)]
         {
@@ -911,6 +912,17 @@ async fn frame_request(
         }
         "open-website" => {
             let url = web_url(input(&payload, "link")).ok_or("Enter a valid website URL.")?;
+            open::that_detached(url.as_str()).map_err(err)?;
+            Ok(Value::Null)
+        }
+        "report-bug" => {
+            let mut url = reqwest::Url::parse("https://github.com/youngmin2k/Frame/issues/new")
+                .map_err(err)?;
+            let body = format!(
+                "### Steps to reproduce\n\n1. \n2. \n\n### Expected behavior\n\n\n### What happened\n\n\n### Frame version\n\n{}\n\n### Screenshots or logs (optional)\n",
+                app.package_info().version
+            );
+            url.query_pairs_mut().append_pair("body", &body);
             open::that_detached(url.as_str()).map_err(err)?;
             Ok(Value::Null)
         }
