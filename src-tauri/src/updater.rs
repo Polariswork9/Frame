@@ -526,6 +526,11 @@ pub fn startup() -> Option<PathBuf> {
                 .next()
                 .map(PathBuf::from)
                 .filter(|path| path.is_file() && is_board(path));
+        } else if board.is_none() {
+            let path = PathBuf::from(arg);
+            if is_board(&path) && path.is_file() {
+                board = Some(path);
+            }
         }
     }
     board
@@ -575,6 +580,7 @@ fn refresh_installed_version(exe: &Path) {
     if let (Ok(installed), Ok(current)) = (fs::canonicalize(installed), fs::canonicalize(exe)) {
         if installed == current {
             let _ = entry.set_value("DisplayVersion", &CURRENT);
+            crate::document_association::register_missing_for_installed_update(exe);
         }
     }
 }

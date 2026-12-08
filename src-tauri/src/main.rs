@@ -977,6 +977,8 @@ fn main() {
     #[cfg(windows)]
     let startup_board = updater::startup();
     #[cfg(windows)]
+    document_association::repair_default_icon();
+    #[cfg(windows)]
     let restart = Arc::new(Mutex::new(None));
     #[cfg(windows)]
     let pending_restart = restart.clone();
