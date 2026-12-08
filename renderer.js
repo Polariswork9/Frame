@@ -178,9 +178,7 @@ function historyState() {
 
 function itemState(item) {
   const { id, name, src, videoId, size, autoSize, centerOnLoad, maxWidth, maxHeight } = item;
-  return { ...referenceSnapshot(item), id, name, src, videoId, size, autoSize, centerOnLoad, maxWidth, maxHeight,
-    loopPairs: structuredClone(item.loopPairs),
-  };
+  return { ...referenceSnapshot(item), id, name, src, videoId, size, autoSize, centerOnLoad, maxWidth, maxHeight };
 }
 
 function changed(before) {
@@ -223,7 +221,8 @@ function restoreHistory(from, to) {
     renderItem(item);
   }
   items.forEach((item, index) => { item.node.style.zIndex = index; });
-  setSelection(items.filter(item => snapshot.selected.includes(item.id)));
+  const selection = new Set(snapshot.selected);
+  setSelection(items.filter(item => selection.has(item.id)));
   if (loopItem) {
     slider.noUiSlider.set(rangeOf(loopItem));
     refreshLoop();
@@ -240,16 +239,21 @@ function setSelection(next) {
   const single = selected.size === 1 ? selected.values().next().value : null;
   setToolSwatch(element('text-color'), single?.textColor || textColor || '#f2f3eb');
   if (orbitItem && orbitItem !== single) setModelOrbit(null);
-  for (const item of new Set([...previous, ...selected])) {
-    if (item.marqueePlayback && !selected.has(item)) {
+  for (const item of previous) {
+    if (selected.has(item)) continue;
+    if (item.marqueePlayback) {
       item.marqueePlayback = false;
       playbackChanges.add(item);
     }
-    item.node.classList.toggle('selected', selected.has(item));
-    item.node.classList.toggle('single', selected.size === 1 && selected.has(item));
+    item.node.classList.remove('selected');
+  }
+  for (const item of selected) {
+    if (!previous.has(item)) item.node.classList.add('selected');
   }
   if (loopItem && (selected.size !== 1 || !selected.has(loopItem))) closeLoop();
   if (former !== single) {
+    former?.node.classList.remove('single');
+    single?.node.classList.add('single');
     if (former?.videoNotePopover) former.videoNotePopover.hidden = true;
     playbackChanges.add(former).add(single);
   }
@@ -830,11 +834,23 @@ function closeVideoPlayer(item) {
   });
 }
 
-const videoObserver = new IntersectionObserver(entries => {
+const mediaObserver = new IntersectionObserver((entries, observer) => {
   for (const entry of entries) {
     const item = entry.target.reference;
     if (!item.node.isConnected) continue;
-    item.videoVisible = entry.isIntersecting && entry.intersectionRatio > 0;
+    const visible = entry.isIntersecting && entry.intersectionRatio > 0;
+    if (item.type === 'model') {
+      if (visible) {
+        observer.unobserve(item.node);
+        mountModelCard(item);
+      }
+      continue;
+    }
+    item.videoVisible = visible;
+    if (visible && item.type === 'video' && !item.media.hasAttribute('src')) {
+      if (item.thumbnail) item.media.poster = item.thumbnail;
+      item.media.src = item.src;
+    }
     syncVideoPlayback(item);
   }
 }, { root: board });
@@ -891,10 +907,10 @@ document.addEventListener('visibilitychange', () => {
 
 function removeReference(item) {
   if (orbitItem === item) setModelOrbit(null);
+  if (isVideo(item) || item.type === 'model') mediaObserver.unobserve(item.node);
   item.disposeMedia?.();
   if (isVideo(item)) {
     clearTimeout(item.videoCardSeekTimer);
-    videoObserver.unobserve(item.node);
   }
   if (usesVideoCanvas(item)) {
     clearTimeout(item.videoLoadTimeout);
@@ -986,7 +1002,7 @@ function addItem(data, position, id = ++nextID) {
     id,
     width: data.width || (data.type === 'text' ? 240 : data.type === 'tiktok' ? 216 : 320),
     height: data.height || ({ text: 126, tiktok: 384, audio: 116, file: 126, model: 220, website: 202 }[data.type] || 180),
-    loopPairs: structuredClone(data.loopPairs || [[0, 100]]),
+    loopPairs: data.loopPairs || [[0, 100]],
     activeLoopPair: data.activeLoopPair || 0,
     loopEnabled: data.loopEnabled !== false,
     playing: false,
@@ -1042,7 +1058,8 @@ function addItem(data, position, id = ++nextID) {
   } else if (item.type === 'website') {
     mountWebsite(item);
   } else if (item.type === 'model') {
-    mountModelCard(item);
+    media.className = 'model-canvas';
+    mediaObserver.observe(node);
   } else if (usesVideoCanvas(item)) {
     media.className = 'web-video-canvas';
     item.decodingFrame = false;
@@ -1091,12 +1108,12 @@ function addItem(data, position, id = ++nextID) {
         if (item.autoSize) initialMediaSize(item, media.naturalWidth, media.naturalHeight);
         else renderItem(item);
       });
+      media.src = item.src;
     } else {
       media.preload = 'metadata';
       media.muted = true;
       media.loop = item.loopEnabled;
       media.playsInline = true;
-      if (item.thumbnail) media.poster = item.thumbnail;
       trackNativeSound(item, media);
       media.addEventListener('loadedmetadata', () => {
         item.duration = media.duration;
@@ -1128,7 +1145,6 @@ function addItem(data, position, id = ++nextID) {
         media.load();
       };
     }
-    media.src = item.src;
   }
   if (item.type === 'image') renderImagePalette(item);
   if (isVideo(item)) {
@@ -1137,7 +1153,7 @@ function addItem(data, position, id = ++nextID) {
     node.append(overlay);
     mountSoundButton(item, overlay);
     mountVideoNotes(item, data.videoNotes, overlay);
-    videoObserver.observe(node);
+    mediaObserver.observe(node);
     node.addEventListener('pointerenter', event => {
       if (event.pointerType === 'touch') return;
       item.videoHovered = true;
@@ -1299,7 +1315,6 @@ function mountFileCard(item) {
 }
 
 function mountModelCard(item) {
-  item.media.className = 'model-canvas';
   const actions = document.createElement('div');
   actions.className = 'model-actions';
   actions.setAttribute('role', 'group');
@@ -1450,11 +1465,16 @@ async function save(saveAs = false) {
 function deleteSelection() {
   if (!selected.size) return;
   const before = historyState();
-  for (const item of selected) {
-    removeReference(item);
-    items.splice(items.indexOf(item), 1);
+  let index = 0;
+  for (const item of items) {
+    if (selected.has(item)) {
+      removeReference(item);
+    } else {
+      items[index] = item;
+      item.node.style.zIndex = index++;
+    }
   }
-  items.forEach((item, index) => { item.node.style.zIndex = index; });
+  items.length = index;
   setSelection([]);
   changed(before);
 }
@@ -1500,9 +1520,14 @@ function updateMarquee(start, position, base) {
   marquee.hidden = false;
   const min = worldPoint({ x: left, y: top });
   const max = worldPoint({ x: right, y: bottom });
-  const hits = items.filter(item =>
-    item.x <= max.x && item.x + item.width >= min.x && item.y <= max.y && item.y + item.height >= min.y);
-  setSelection([...base, ...hits]);
+  const next = new Set(base);
+  for (const item of items) {
+    if (item.x <= max.x && item.x + item.width >= min.x && item.y <= max.y && item.y + item.height >= min.y) {
+      next.add(item);
+    }
+  }
+  if (next.size === selected.size && Array.from(next).every(item => selected.has(item))) return;
+  setSelection(next);
 }
 
 function startDrawing(point) {
@@ -1632,7 +1657,9 @@ board.addEventListener('pointerdown', event => {
     kind = 'marquee';
     if (!additive) setSelection([]);
   }
-  const positions = [...selected].map(item => ({ item, x: item.x, y: item.y, width: item.width, height: item.height }));
+  const positions = kind === 'move' || kind === 'resize'
+    ? Array.from(selected, item => ({ item, x: item.x, y: item.y, width: item.width, height: item.height }))
+    : [];
   gesture = {
     kind, corner, pointer: event.pointerId, start: point, item, additive, base, positions,
     viewX: view.x, viewY: view.y, viewScale: view.scale, moved: false,
@@ -2176,7 +2203,8 @@ function updateRange(range, seekToStart = false) {
   const changedRange = Math.abs(current[0] - range[0]) > 0.0001 || Math.abs(current[1] - range[1]) > 0.0001;
   if (changedRange) {
     const before = historyState();
-    loopItem.loopPairs[loopItem.activeLoopPair] = range;
+    // History and duplicates share previous ranges. Replace the array when editing.
+    loopItem.loopPairs = loopItem.loopPairs.with(loopItem.activeLoopPair, range);
     applyRange(loopItem);
     if (seekToStart) seekVideo(loopItem, range[0]);
     changed(before);

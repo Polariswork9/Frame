@@ -121,10 +121,16 @@ export async function mountModel(canvas, src, path, localAsset) {
       const height = Math.max(1, Math.min(canvas.clientHeight, 920));
       camera.aspect = width / height;
       camera.updateProjectionMatrix();
-      renderer.setSize(width, height, false);
+      if (renderer.domElement.width !== width || renderer.domElement.height !== height) {
+        renderer.setSize(width, height, false);
+      }
       renderer.render(scene, camera);
-      canvas.width = width;
-      canvas.height = height;
+      if (canvas.width !== width || canvas.height !== height) {
+        canvas.width = width;
+        canvas.height = height;
+      } else {
+        context.clearRect(0, 0, width, height);
+      }
       context.drawImage(renderer.domElement, 0, 0);
     });
   };
