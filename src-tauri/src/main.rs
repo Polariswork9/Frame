@@ -968,6 +968,13 @@ async fn website_frame(window: WebviewWindow, id: u32) -> Result<tauri::ipc::Res
 
 fn main() {
     #[cfg(windows)]
+    if let Some(result) = document_association::installer_command() {
+        if result.is_err() {
+            std::process::exit(1);
+        }
+        return;
+    }
+    #[cfg(windows)]
     let startup_board = updater::startup();
     #[cfg(windows)]
     let restart = Arc::new(Mutex::new(None));

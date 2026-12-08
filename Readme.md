@@ -36,7 +36,7 @@ Frame là bảng tham chiếu đa phương tiện cho Windows, chạy trên Rust
 
 **Save** và **Save As** lưu bảng cùng ảnh, video, audio, mô hình và các tệp nguồn cục bộ vào một file `.frame`. Để chia sẻ bảng, gửi file này và mở bằng Frame 2.1 trở lên. Frame giữ link video và các tài nguyên trực tuyến dưới dạng URL, nên nội dung đó cần Internet. Khi lưu bảng cũ hoặc bảng AnimRef `.purgif`, Frame đóng gói các tệp nguồn hiện có.
 
-Để file `.frame` có icon tài liệu riêng trong Explorer và mở được khi nhấp đúp, mở menu tên board → **Associate .frame files with Windows**. Nếu Windows đang dùng ứng dụng khác cho `.frame`, chọn Frame trong **Default apps**. Bản portable không yêu cầu cài đặt hay quyền quản trị. Dùng lại tùy chọn này nếu chuyển `Frame.exe` sang thư mục khác.
+Từ 2.9.2, `FrameSetup.exe` đăng ký icon tài liệu `.frame` và thao tác mở bằng nhấp đúp trong Explorer. Bộ cài giữ lựa chọn mặc định hiện có của Windows. Với bản portable hoặc bản cài trước 2.9.2, mở menu tên board → **Associate .frame files with Windows**. Nếu Windows đã có lựa chọn khác cho `.frame`, chọn Frame trong **Default apps**. Dùng lại tùy chọn này nếu chuyển `Frame.exe` portable sang thư mục khác.
 
 ## Chạy và đóng gói
 
