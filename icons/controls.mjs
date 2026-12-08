@@ -1,7 +1,7 @@
 import {
-  createElement, ArrowUpRight, ChevronDown, Circle, CircleHelp, Copy, Eraser, Focus, FolderOpen,
+  createElement, ArrowUpRight, ChevronDown, ChevronUp, Circle, CircleHelp, Copy, Eraser, Focus, FolderOpen,
   Globe, Highlighter, ImagePlus, Link2, Maximize, MessageSquarePlus, Minimize, Minus, Minimize2, Paintbrush, Palette, PanelTopClose, PanelTopOpen, Pause, Pencil, Pin, PinOff, Play, Plus,
-  RectangleHorizontal, Repeat2, RotateCw, Save, Shapes, SkipBack, Trash2, Type, Volume2, VolumeX, X,
+  RectangleHorizontal, Repeat2, RotateCw, Save, Search, Shapes, SkipBack, Trash2, Type, Volume2, VolumeX, X,
   ZoomIn, ZoomOut,
 } from 'lucide';
 
@@ -17,6 +17,7 @@ const controls = {
   restart: SkipBack, reload: RotateCw, 'sound-on': Volume2, 'sound-off': VolumeX,
   'zoom-in': ZoomIn, 'zoom-out': ZoomOut,
   'hide-interface': PanelTopClose, 'show-interface': PanelTopOpen,
+  search: Search, up: ChevronUp,
 };
 
 export function mount(target, name) {

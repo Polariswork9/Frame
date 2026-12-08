@@ -9,6 +9,7 @@ const marquee = element('marquee');
 const inkPreview = element('ink-preview');
 const boardName = element('board-name');
 const dialog = element('editor');
+const searchDialog = element('board-search');
 const shapeDialog = element('shape-style');
 const videoNoteDialog = element('video-note-editor');
 const videoDialog = element('video-preview');
@@ -60,12 +61,15 @@ let clipboardOffset = 0;
 let dragDepth = 0;
 const playerOrigin = api.getPlayerOrigin();
 const setIcon = frameIcons.mount;
+const boardSearch = createBoardSearch(searchDialog, { getItems: () => items, formatTime: timeLabel, onJump: jumpToSearchResult });
 
 document.querySelectorAll('[data-icon]').forEach(icon => setIcon(icon, icon.dataset.icon));
 element('paste-key').textContent = modName + ' V';
 const canvasShortcut = modName + '+Shift+H';
 canvasToggle.title = 'Canvas only (' + canvasShortcut + ')';
 canvasToggle.setAttribute('aria-keyshortcuts', (isMac ? 'Meta' : 'Control') + '+Shift+H');
+element('find-on-canvas').title = 'Find on canvas (' + modName + '+F)';
+element('find-on-canvas').setAttribute('aria-keyshortcuts', (isMac ? 'Meta' : 'Control') + '+F');
 
 const shortcutRows = [
   ['Select / Hand', 'V or Esc / H'],
@@ -77,11 +81,13 @@ const shortcutRows = [
   ['Duplicate selection', modName + ' D'],
   ['Undo / Redo', modName + ' Z / ' + modName + ' Shift Z'],
   ['Delete selection', 'Delete'],
+  ['Find on canvas', modName + ' F'],
   ['New / Open / Save board', modName + ' N / O / S'],
   ['Move window', 'Right drag'],
   ['Pan canvas', 'Middle drag / Space + drag'],
   ['Zoom / Fit board', 'Scroll / F'],
   ['Toggle canvas only', modName + ' Shift H'],
+  ['Maximize / restore window', modName + ' Shift F'],
   ['Set video range at playhead', 'I / O'],
 ];
 for (const [name, key] of shortcutRows) {
@@ -165,6 +171,7 @@ function applyTextColor(color) {
 
 function refreshDirty() {
   refreshStatus();
+  boardSearch.refresh();
   api.markDirty(revision !== savedRevision);
 }
 
@@ -252,7 +259,7 @@ function setSelection(next) {
   }
   if (loopItem && (selected.size !== 1 || !selected.has(loopItem))) closeLoop();
   if (former !== single) {
-    former?.node.classList.remove('single');
+    former?.node.classList.remove('single', 'search-target');
     single?.node.classList.add('single');
     if (former?.videoNotePopover) former.videoNotePopover.hidden = true;
     playbackChanges.add(former).add(single);
@@ -556,6 +563,23 @@ function fit() {
     view.y = center.y - (bounds.top + bounds.bottom) / 2 * view.scale;
   }
   renderView();
+}
+
+function jumpToSearchResult({ item, note }) {
+  const center = boardCenter();
+  const fitScale = clamp(Math.min((board.clientWidth - 96) / item.width, (board.clientHeight - 88) / item.height), 0.01, 8);
+  view.scale = Math.min(fitScale, Math.max(view.scale, 0.65));
+  view.x = center.x - (item.x + item.width / 2) * view.scale;
+  view.y = center.y - (item.y + item.height / 2) * view.scale;
+  renderView();
+  if (note) {
+    openVideoNotes(item, [note], { raise: false });
+  } else {
+    setTool('select');
+    setSelection([item]);
+  }
+  item.node.classList.add('search-target');
+  board.focus({ preventScroll: true });
 }
 
 function renderItem(item) {
@@ -1405,6 +1429,7 @@ function cloneGroup(group, distance) {
 }
 
 function clearBoard() {
+  boardSearch.reset();
   setSelection([]);
   for (const item of items) removeReference(item);
   items.length = 0;
@@ -2118,11 +2143,11 @@ function videoNoteDurationChanged(item) {
   }
 }
 
-function openVideoNotes(item, notes) {
+function openVideoNotes(item, notes, { raise = true } = {}) {
   setPlayback(item, false);
   setTool('select');
   setSelection([item]);
-  bringSelectionToFront();
+  if (raise) bringSelectionToFront();
   const popover = item.videoNotePopover;
   popover.replaceChildren();
   const header = document.createElement('div');
@@ -2855,6 +2880,7 @@ async function run(action, value) {
         }
         break;
       case 'fit': fit(); break;
+      case 'find': boardSearch.open(); break;
       case 'canvas-only': toggleCanvasOnly(); break;
       case 'zoom-in': zoom(view.scale * 1.25); break;
       case 'zoom-out': zoom(view.scale / 1.25); break;
@@ -2916,14 +2942,20 @@ document.addEventListener('click', event => {
 
 const modifierActions = {
   a: 'select-all', c: 'copy', d: 'duplicate', v: 'paste',
-  l: 'open', n: 'new', o: 'open', s: 'save', w: 'close', f: 'maximize', m: 'minimize', h: 'help', z: 'undo', y: 'redo',
+  l: 'open', n: 'new', o: 'open', s: 'save', w: 'close', m: 'minimize', h: 'help', z: 'undo', y: 'redo',
 };
 const keyActions = { v: 'select', h: 'hand', p: 'pen', m: 'marker', e: 'eraser', s: 'shape-tool', t: 'note', f: 'fit', i: 'loop-set-start', o: 'loop-set-end', delete: 'delete', backspace: 'delete', '+': 'zoom-in', '=': 'zoom-in', '-': 'zoom-out', '0': 'zoom-reset' };
-const shiftedActions = { h: 'canvas-only', s: 'save-as', z: 'redo' };
+const shiftedActions = { f: 'maximize', h: 'canvas-only', s: 'save-as', z: 'redo' };
 document.addEventListener('keydown', event => {
-  if (document.querySelector('dialog[open]')) return;
   const key = event.key.toLowerCase();
   const modifier = isMac ? event.metaKey : event.ctrlKey;
+  const openDialog = document.querySelector('dialog[open]');
+  if (modifier && !event.shiftKey && !event.altKey && key === 'f' && (!openDialog || openDialog === searchDialog)) {
+    event.preventDefault();
+    if (!event.repeat) run('find');
+    return;
+  }
+  if (openDialog) return;
   if (event.target.closest('[contenteditable], input, textarea')) {
     if (editingNote && (key === 'escape' || (key === 'enter' && modifier))) {
       event.preventDefault();
