@@ -25,6 +25,7 @@ function createBoardOrganization({ panel, layer, exitButton, view, getItems, get
     for (const item of getItems()) {
       if (item.sectionId !== id) continue;
       item.sectionId = undefined;
+      item.sectionScale = undefined;
       item.node.toggleAttribute('data-locked', item.locked === true);
     }
     if (getSelectedSection() === id) select([]);
@@ -54,7 +55,10 @@ function createBoardOrganization({ panel, layer, exitButton, view, getItems, get
       target = section;
       area = size;
     }
-    if (target || sectionById(item.sectionId)?.box) item.sectionId = target?.id;
+    if ((target || sectionById(item.sectionId)?.box) && item.sectionId !== target?.id) {
+      item.sectionId = target?.id;
+      item.sectionScale = undefined;
+    }
     invalidate();
   }
 
@@ -71,7 +75,10 @@ function createBoardOrganization({ panel, layer, exitButton, view, getItems, get
     const section = { id: crypto.randomUUID(), name: name || 'Section ' + index, box };
     sections = [...sections, section];
     inside ??= getItems().filter(item => !item.node.hidden && contains(box, item));
-    inside.forEach(item => { item.sectionId = section.id; });
+    inside.forEach(item => {
+      item.sectionId = section.id;
+      item.sectionScale = undefined;
+    });
     select(inside, section.id);
     changed(before);
     if (!name) requestAnimationFrame(() => editName(section.id));

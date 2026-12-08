@@ -113,6 +113,8 @@ function readScene(data, directory) {
       }),
       ...(media.type === 'text' && /^#[0-9a-f]{6}$/i.test(item.noteFill) && { noteFill: item.noteFill }),
       ...(typeof item.groupId === 'string' && { groupId: item.groupId }),
+      ...(typeof item.sectionId === 'string' && { sectionId: item.sectionId }),
+      ...(Number.isFinite(item.sectionScale) && item.sectionScale >= 0.000001 && item.sectionScale < 1 && { sectionScale: item.sectionScale }),
       loopPairs,
       activeLoopPair: Number.isInteger(item.activeLoopPair) && loopPairs[item.activeLoopPair] ?
         item.activeLoopPair : 0,

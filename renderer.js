@@ -192,7 +192,7 @@ function refreshStatus() {
     element(id).hidden = !api.exportImage || single?.type !== 'image';
   }
   element('export-selection').hidden = !api.exportImage || !selected.size;
-  element('arrange-selection').hidden = movable.length < 2 || Boolean(selectedSection);
+  element('arrange-selection').hidden = movable.length < 2 || Boolean(selectedSection && !organization.sectionBox(selectedSection));
   element('tag-selection').hidden = !selected.size;
   const offlineButton = element('offline-reference');
   offlineButton.hidden = !canSaveOfflinePreview(single);
@@ -483,10 +483,12 @@ function togglePositionLock() {
 
 function openArrangeDialog() {
   const count = [...selected].filter(item => !isPositionLocked(item)).length;
-  if (selectedSection || count < 2) return;
+  if (count < 2 || selectedSection && !organization.sectionBox(selectedSection)) return;
   const layout = element('reference-layout');
-  for (const name of ['horizontal', 'vertical']) layout.querySelector(`[value="${name}"]`).disabled = count < 3;
-  if (layout.selectedOptions[0]?.disabled) layout.value = 'grid';
+  for (const option of layout.options) {
+    option.disabled = option.value !== 'masonry' && (Boolean(selectedSection) || count < 3 && ['horizontal', 'vertical'].includes(option.value));
+  }
+  if (layout.selectedOptions[0]?.disabled) layout.value = 'masonry';
   element('reference-arrange-excluded').hidden = count === selected.size;
   syncArrangementSpacing();
   element('reference-arrange-dialog').showModal();
@@ -504,8 +506,19 @@ element('reference-arrange-form').addEventListener('submit', event => {
   const mode = element('reference-layout').value;
   const cards = [...selected].filter(item => !isPositionLocked(item));
   const minimum = ['horizontal', 'vertical'].includes(mode) ? 3 : 2;
-  if (selectedSection || cards.length < minimum) return;
-  const positions = arrangedReferencePositions(cards, mode, element('reference-gap').valueAsNumber)
+  if (cards.length < minimum) return;
+  const gap = element('reference-gap').valueAsNumber;
+  const section = selectedSection && organization.sectionBox(selectedSection);
+  if (section) {
+    const { movable, fixed } = sectionCardGeometry(selectedSection);
+    const positions = sectionMasonry(movable, section, fixed, gap);
+    if (!positions.length) toast('There is no room to rearrange around the locked cards.');
+    const before = historyState();
+    if (applySectionLayout(positions, true)) changed(before);
+    element('reference-arrange-dialog').close();
+    return;
+  }
+  const positions = arrangedReferencePositions(cards, mode, gap)
     .filter(({ item, x, y }) => item.x !== x || item.y !== y);
   if (positions.length) {
     const before = historyState();
@@ -927,7 +940,7 @@ function boundsOf(group) {
 }
 
 function renderSelectionFrame() {
-  selectionFrame.hidden = selected.size < 2;
+  selectionFrame.hidden = selected.size < 2 || Boolean(selectedSection);
   if (selectionFrame.hidden) return;
   selectionFrame.toggleAttribute('data-locked', [...selected].some(isPositionLocked));
   const { left, top, right, bottom } = boundsOf(selected);
@@ -1295,7 +1308,7 @@ function applyVideoSize(item, width, height) {
 }
 
 function deferSelectionMediaSize(item, apply, width, height) {
-  if (gesture?.kind !== 'resize-selection' || !gesture.base.has(item)) return false;
+  if (!gesture?.mediaSizes || !(gesture.kind === 'section-resize' ? item.sectionId === gesture.sectionId : gesture.base.has(item))) return false;
   gesture.mediaSizes.set(item, { apply, width, height });
   return true;
 }
@@ -1669,13 +1682,15 @@ async function attachPlayer(item) {
 }
 
 function addItem(data, position, id = ++nextID) {
+  const sectionId = organization.hasSection(data.sectionId) ? data.sectionId : undefined;
   const item = {
     ...data,
     id,
     tags: normalizeReferenceTags(data.tags).slice(0, referenceTagLimit),
     locked: data.locked === true,
     offlinePreview: validOfflinePreview(data.offlinePreview) ? data.offlinePreview : undefined,
-    sectionId: organization.hasSection(data.sectionId) ? data.sectionId : undefined,
+    sectionId,
+    sectionScale: sectionId && Number.isFinite(data.sectionScale) && data.sectionScale >= 0.000001 && data.sectionScale < 1 ? data.sectionScale : undefined,
     width: data.width || ({ text: 240, tiktok: 216, website: 400 }[data.type] || 320),
     height: data.height || ({ text: 126, tiktok: 384, audio: 116, file: 126, model: 220, website: 225 }[data.type] || 180),
     loopPairs: data.loopPairs || [[0, 100]],
@@ -1909,12 +1924,12 @@ function addItem(data, position, id = ++nextID) {
 function referenceSnapshot(item) {
   const { type, path, x, y, width, height, points, stroke, lineWidth, opacity, shape, fill, outline,
     loopPairs, activeLoopPair, loopEnabled, videoNotes, textColor, textSize, noteFill, textBold, textAlign, shapeLabel, palette, groupId, sourceUrl,
-    tags, locked, offlinePreview } = item;
+    tags, locked, offlinePreview, sectionScale } = item;
   const sourcedMedia = type === 'image' ? isPinterestLink(path) :
     isVideo(item) && (isPinterestLink(path) || isXPostLink(path));
   return { type, path, x, y, width, height, points, stroke, lineWidth, opacity, shape, fill, outline,
     loopPairs, activeLoopPair, loopEnabled, videoNotes, textColor, textSize, noteFill, textBold, textAlign, shapeLabel, palette, groupId, sourceUrl,
-    tags: tags?.length ? tags : undefined, locked: locked === true || undefined, offlinePreview, sectionId: item.sectionId,
+    tags: tags?.length ? tags : undefined, locked: locked === true || undefined, offlinePreview, sectionId: item.sectionId, sectionScale,
     ...(type === 'website' && { name: item.name, thumbnail: item.thumbnail }),
     ...(sourcedMedia && { name: item.name, src: item.src, thumbnail: item.thumbnail }) };
 }
@@ -2117,24 +2132,22 @@ async function importPinterestSection(link, point = boardCenter(), canInsert = (
   if (!result) return false;
   if (!canInsert()) return true;
 
-  const padding = 28;
-  const gap = 16;
+  const padding = sectionCardPadding;
   const title = Array.from(result.name?.trim() || 'Pinterest board').slice(0, 80).join('');
   const prepared = result.pins.slice(0, 100).map((pin, index) => {
     const scale = Math.min(176 / pin.width, 150 / pin.height);
     return { ...pin, width: pin.width * scale, height: pin.height * scale, x: index, y: 0 };
   });
-  const positions = arrangedReferencePositions(prepared, 'grid', gap);
-  const extents = boundsOf(positions.map(({ item, x, y }) => ({ x, y, width: item.width, height: item.height })));
+  const layout = masonryLayout(prepared, sectionCardGap);
   const origin = worldPoint(point);
-  const box = { ...origin, width: extents.right + padding * 2, height: extents.bottom + padding * 2 };
+  const box = { ...origin, width: layout.width + padding * 2, height: layout.height + padding * 2 };
   const bounds = boundsOf([...items, ...organization.getData().sections.flatMap(section => section.box ? [section.box] : [])]);
-  if (box.x < bounds.right + gap && box.x + box.width > bounds.left - gap &&
-      box.y < bounds.bottom + gap && box.y + box.height > bounds.top - gap) box.x = bounds.right + padding;
+  if (box.x < bounds.right + sectionCardGap && box.x + box.width > bounds.left - sectionCardGap &&
+      box.y < bounds.bottom + sectionCardGap && box.y + box.height > bounds.top - sectionCardGap) box.x = bounds.right + padding;
 
   const before = historyState();
   organization.exitIsolation();
-  const added = positions.map(({ item, x, y }) => addItem({ ...item, x: box.x + padding + x, y: box.y + padding + y }));
+  const added = layout.positions.map(({ item, x, y }) => addItem({ ...item, x: box.x + padding + x, y: box.y + padding + y }));
   setTool('select');
   organization.createSection(box, { name: title, before, members: added });
   fit([box]);
@@ -2523,7 +2536,7 @@ board.addEventListener('pointerdown', event => {
   }
   const positions = ['move', 'resize', 'resize-selection', 'section-move'].includes(kind) && !(kind === 'move' && isPositionLocked(item))
     ? [...selected].filter(entry => !isPositionLocked(entry)).map(item => ({ item, x: item.x, y: item.y, width: item.width, height: item.height,
-      textSize: item.textSize, autoSize: item.autoSize }))
+      textSize: item.textSize, autoSize: item.autoSize, sectionScale: item.sectionScale }))
     : [];
   gesture = {
     kind, corner: selectionCorner || corner, edge, pointer: event.pointerId, start: point, item, additive, individual, base, positions,
@@ -2543,6 +2556,12 @@ board.addEventListener('pointerdown', event => {
     const minScale = positions.reduce((minimum, start) => Math.max(minimum, 1 / Math.min(start.width, start.height),
       start.item.type === 'text' ? noteMinimumScale(start, view.scale) : 0), 12 / (Math.max(right - left, bottom - top) * view.scale));
     gesture.minScale = Math.min(1, minScale);
+    gesture.mediaSizes = new Map();
+  }
+  if (kind === 'section-resize') {
+    const { movable, fixed } = sectionCardGeometry(sectionId);
+    gesture.positions = movable;
+    gesture.fixed = fixed;
     gesture.mediaSizes = new Map();
   }
   if (kind === 'ink' || kind === 'shape') Object.assign(gesture, startDrawing(point));
@@ -2587,7 +2606,12 @@ board.addEventListener('pointermove', event => {
   } else if (gesture.kind === 'move' || gesture.kind === 'section-move') {
     if (gesture.snapBounds) moveSelection(dx / view.scale, dy / view.scale, event.altKey);
   } else if (gesture.kind === 'section-resize') {
-    resizeSection(dx / view.scale, dy / view.scale);
+    const current = gesture;
+    current.sectionDelta = [dx / view.scale, dy / view.scale];
+    if (!current.sectionFrame) current.sectionFrame = requestAnimationFrame(() => {
+      current.sectionFrame = 0;
+      resizeSection(...current.sectionDelta);
+    });
   } else if (gesture.kind === 'resize-selection') {
     resizeSelectedCards(dx / view.scale, dy / view.scale);
   } else {
@@ -2595,18 +2619,69 @@ board.addEventListener('pointermove', event => {
   }
 });
 
+function sectionCardGeometry(id) {
+  const movable = [];
+  const locked = [];
+  for (const item of items) {
+    if (item.sectionId !== id) continue;
+    if (isPositionLocked(item)) locked.push(item);
+    else movable.push({ item, x: item.x, y: item.y, width: item.width, height: item.height,
+      textSize: item.textSize, autoSize: item.autoSize, sectionScale: item.sectionScale });
+  }
+  return { movable: masonryOrder(movable), fixed: locked.length ? boundsOf(locked) : null };
+}
+
+function restyleResizedCard(item) {
+  if (item.type === 'drawing') paintDrawing(item);
+  if (isVideo(item)) renderVideoNotes(item);
+}
+
+function applySectionLayout(positions, repaint = false, restore = false) {
+  let updated = false;
+  for (const { start, scale, x, y } of positions) {
+    const { item } = start;
+    const factor = restore ? 1 : scale / (start.sectionScale || 1);
+    const width = start.width * factor;
+    const height = start.height * factor;
+    const resized = item.width !== width || item.height !== height;
+    if (!resized && item.x === x && item.y === y) continue;
+    Object.assign(item, { x, y, width, height, textSize: start.textSize === undefined ? undefined : start.textSize * factor,
+      autoSize: restore ? start.autoSize : false, sectionScale: restore ? start.sectionScale : scale < 1 ? scale : undefined });
+    renderItem(item);
+    if (repaint && resized) restyleResizedCard(item);
+    updated = true;
+  }
+  return updated;
+}
+
 function resizeSection(dx, dy) {
-  const { sectionEdge: edge, sectionBox: box } = gesture;
+  const { sectionEdge: edge, sectionBox: box, positions, fixed } = gesture;
   const minimum = 32 / view.scale;
   const width = edge === 'w' || edge === 'e' ? Math.max(Math.min(box.width, minimum), box.width + (edge === 'w' ? -dx : dx)) : box.width;
   const height = edge === 'n' || edge === 's' ? Math.max(Math.min(box.height, minimum), box.height + (edge === 'n' ? -dy : dy)) : box.height;
-  organization.updateBox(gesture.sectionId, { x: edge === 'w' ? box.x + box.width - width : box.x,
-    y: edge === 'n' ? box.y + box.height - height : box.y, width, height });
+  let left = edge === 'w' ? box.x + box.width - width : box.x;
+  let top = edge === 'n' ? box.y + box.height - height : box.y;
+  let right = left + width;
+  let bottom = top + height;
+  if (fixed) {
+    const room = positions.length ? Math.min(3 * sectionCardPadding, 48 / view.scale) : 0;
+    left = Math.min(left, fixed.left - (edge === 'w' ? room : 0));
+    top = Math.min(top, fixed.top - (edge === 'n' ? room : 0));
+    right = Math.max(right, fixed.right + (edge === 'e' ? room : 0));
+    bottom = Math.max(bottom, fixed.bottom + (edge === 's' ? room : 0));
+  }
+  const next = { x: left, y: top, width: right - left, height: bottom - top };
+  const previous = organization.sectionBox(gesture.sectionId);
+  if (Object.keys(next).every(key => Math.abs(next[key] - previous[key]) < 1e-8)) return;
+  gesture.sectionResized = Object.keys(next).some(key => Math.abs(next[key] - box[key]) >= 1e-8);
+  organization.updateBox(gesture.sectionId, gesture.sectionResized ? next : box);
+  if (gesture.sectionResized) applySectionLayout(sectionMasonry(positions, next, fixed));
+  else applySectionLayout(positions.map(start => ({ start, scale: 1, x: start.x, y: start.y })), false, true);
 }
 
 function resizeReference(dx, dy) {
   const { corner, edge } = gesture;
-  const { item, x, y, width, height, textSize, autoSize } = gesture.positions[0];
+  const { item, x, y, width, height, textSize, autoSize, sectionScale } = gesture.positions[0];
   const left = edge === 'w' || corner?.endsWith('w');
   const top = edge === 'n' || corner?.startsWith('n');
   if (edge) {
@@ -2626,6 +2701,7 @@ function resizeReference(dx, dy) {
     if (textSize !== undefined) item.textSize = textSize * factor;
   }
   item.autoSize = item.width === width && item.height === height ? autoSize : false;
+  item.sectionScale = item.width === width && item.height === height ? sectionScale : undefined;
   item.x = left ? x + width - item.width : x;
   item.y = top ? y + height - item.height : y;
   renderItem(item);
@@ -2648,6 +2724,7 @@ function resizeSelectedCards(dx, dy) {
     item.height = start.height * factor;
     if (start.textSize !== undefined) item.textSize = start.textSize * factor;
     item.autoSize = factor === 1 ? start.autoSize : false;
+    item.sectionScale = factor === 1 ? start.sectionScale : undefined;
     renderItem(item);
   }
 }
@@ -2658,6 +2735,10 @@ function finishGesture(event) {
   const completed = gesture;
   if (event.type === 'pointerup' && completed.moved) dragReleases.add(event);
   if (completed.kind === 'erase' && event.type === 'pointerup') eraseBetween(completed.lastPoint, screenPoint(event));
+  if (completed.kind === 'section-resize' && completed.sectionFrame) {
+    cancelAnimationFrame(completed.sectionFrame);
+    resizeSection(...completed.sectionDelta);
+  }
   gesture = null;
   board.classList.remove('panning', 'zooming');
   marquee.hidden = true;
@@ -2704,17 +2785,21 @@ function finishGesture(event) {
   } else if (completed.kind === 'resize-selection') {
     const resized = completed.positions.filter(({ item, width, height }) => item.width !== width || item.height !== height);
     for (const [item, { apply, width, height }] of completed.mediaSizes) apply(item, width, height);
-    for (const { item } of resized) {
-      if (item.type === 'drawing') paintDrawing(item);
-      if (isVideo(item)) renderVideoNotes(item);
-    }
+    for (const { item } of resized) restyleResizedCard(item);
     if (resized.length) changed(completed.before);
+  } else if (completed.kind === 'section-resize') {
+    for (const [item, { apply, width, height }] of completed.mediaSizes) apply(item, width, height);
+    if (!completed.sectionResized) return;
+    for (const { item, width, height } of completed.positions) {
+      if (item.width !== width || item.height !== height) restyleResizedCard(item);
+    }
+    changed(completed.before);
   } else if (completed.moved && completed.before) {
     if (completed.kind === 'move') completed.positions.forEach(({ item }) => {
       organization.assignPosition(item);
       item.node.toggleAttribute('data-locked', isPositionLocked(item));
     });
-    if (completed.kind === 'section-resize' || completed.kind === 'section-move') {
+    if (completed.kind === 'section-move') {
       organization.refreshMembers(completed.sectionId);
       refreshPositionLocks();
     }
@@ -2722,8 +2807,7 @@ function finishGesture(event) {
       const { item, width, height } = completed.positions[0];
       if (item.width === width && item.height === height) return;
     }
-    if (completed.kind === 'resize' && completed.item.type === 'drawing') paintDrawing(completed.item);
-    if (completed.kind === 'resize' && isVideo(completed.item)) renderVideoNotes(completed.item);
+    if (completed.kind === 'resize') restyleResizedCard(completed.item);
     changed(completed.before);
   }
 }
@@ -2790,7 +2874,7 @@ board.addEventListener('contextmenu', event => {
     replace: Boolean(single),
     video: isVideo(single), snapshot: canCaptureFrame(single), note: single?.type === 'text',
     image: single?.type === 'image', compress: canCompress(single), exportSelection: Boolean(api.exportImage && selected.size),
-    canArrange: !selectedSection && [...selected].filter(item => !isPositionLocked(item)).length > 1,
+    canArrange: (!selectedSection || Boolean(organization.sectionBox(selectedSection))) && [...selected].filter(item => !isPositionLocked(item)).length > 1,
     canLock: canTogglePositionLock(), unlockSelection: unlocksPosition(),
     offlineAvailable: canSaveOfflinePreview(contextReference), offlineSaved: Boolean(contextReference?.offlinePreview),
     openOriginal: Boolean(api.openWebsite && originalReferenceLink(contextReference)),

@@ -397,7 +397,7 @@ pub fn items(
             } else {
                 let mut drawing = entry.clone();
                 if let Some(fields) = drawing.as_object_mut() {
-                    for field in ["tags", "locked", "offlinePreview"] {
+                    for field in ["tags", "locked", "offlinePreview", "sectionScale"] {
                         fields.remove(field);
                     }
                 }
@@ -482,6 +482,11 @@ pub fn items(
                     .and_then(|id| Uuid::parse_str(id).ok())
                 {
                     result[field] = json!(id.to_string());
+                }
+            }
+            if result["sectionId"].is_string() {
+                if let Some(scale) = entry["sectionScale"].as_f64().filter(|scale| (0.000001..1.0).contains(scale)) {
+                    result["sectionScale"] = json!(scale);
                 }
             }
             for dimension in ["x", "y", "width", "height"] {

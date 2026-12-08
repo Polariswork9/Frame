@@ -362,7 +362,7 @@ mod tests {
             json!({"elements":[
                 {"type":"image","path":source_image,"sourceUrl":source_website,
                  "offlinePreview":preview,"tags":["  Color   study ","color study","Warm"],
-                 "locked":true,"sectionId":section_id},
+                 "locked":true,"sectionId":section_id,"sectionScale":0.65},
                 {"type":"website","path":source_website,"offlinePreview":preview},
                 {"type":"image","path":legacy}
             ],"sections":[{"id":section_id,"name":"Studies","locked":true}]}),
@@ -377,9 +377,14 @@ mod tests {
         assert_eq!(reopened[0].0["tags"], json!(["Color study", "Warm"]));
         assert_eq!(reopened[0].0["locked"], true);
         assert_eq!(reopened[0].0["sectionId"], section_id);
+        assert_eq!(reopened[0].0["sectionScale"], 0.65);
         assert_eq!(reopened[1].0["offlinePreview"], preview);
         assert!(reopened[2].0.get("offlinePreview").is_none());
-        assert_eq!(scene::board_organization(&manifest, "sections")[0]["locked"], true);
+        assert!(reopened[2].0.get("sectionScale").is_none());
+        assert_eq!(
+            scene::board_organization(&manifest, "sections")[0]["locked"],
+            true
+        );
         let details = health(&manifest, &allowed).unwrap();
         assert_eq!(details["offline"].as_array().unwrap().len(), 2);
         assert_eq!(details["online"], json!([source_website, legacy]));

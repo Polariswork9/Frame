@@ -307,8 +307,8 @@
   <dialog class="ui-dialog reference-dialog" id="reference-arrange-dialog" aria-labelledby="reference-arrange-title">
     <form id="reference-arrange-form">
       <header class="ui-dialog-header"><h2 class="ui-dialog-title" id="reference-arrange-title">Arrange selection</h2><button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" type="button" data-action="dialog-close" aria-label="Close arrange selection"><i data-icon="close"></i></button></header>
-      <label class="ui-field"><span class="ui-label">Layout</span><select class="ui-input" id="reference-layout" autofocus><option value="grid">Grid</option><option value="row">Row</option><option value="column">Column</option><option value="horizontal">Distribute horizontally</option><option value="vertical">Distribute vertically</option></select></label>
-      <label class="ui-field" id="reference-gap-field"><span class="ui-label">Spacing</span><span class="ui-input-group"><input type="number" id="reference-gap" min="0" max="512" step="1" value="24" required><span class="ui-input-group-text" aria-hidden="true">px</span></span></label>
+      <label class="ui-field"><span class="ui-label">Layout</span><select class="ui-input" id="reference-layout" autofocus><option value="masonry">Masonry</option><option value="grid">Grid</option><option value="row">Row</option><option value="column">Column</option><option value="horizontal">Distribute horizontally</option><option value="vertical">Distribute vertically</option></select></label>
+      <label class="ui-field" id="reference-gap-field"><span class="ui-label">Spacing</span><span class="ui-input-group"><input type="number" id="reference-gap" min="0" max="512" step="1" value="12" required><span class="ui-input-group-text" aria-hidden="true">px</span></span></label>
       <p class="ui-small ui-muted" id="reference-arrange-excluded" hidden>Locked references stay in place.</p>
       <div class="editor-actions"><button class="ui-btn ui-btn--sm ui-btn--outline" type="button" data-action="dialog-close">Cancel</button><button class="ui-btn ui-btn--sm ui-btn--primary" type="submit">Arrange</button></div>
     </form>
