@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod board_bundle;
+#[cfg(windows)]
+mod document_association;
 mod model_assets;
 mod pinterest;
 mod recovery;
@@ -529,7 +531,9 @@ fn popup(window: &WebviewWindow, state: &Runtime, value: &Value) -> Result<(), S
             .text("board-health", "Board Health…");
         #[cfg(windows)]
         {
-            menu = menu.text("check-updates", "Check for updates…");
+            menu = menu
+                .text("associate-boards", "Associate .frame files with Windows")
+                .text("check-updates", "Check for updates…");
         }
     } else {
         menu = menu
@@ -715,6 +719,8 @@ async fn frame_request(
         "origin" => Ok(json!(state.player_origin)),
         #[cfg(windows)]
         "startup-board" => Ok(json!(state.startup_board.lock().map_err(err)?.take())),
+        #[cfg(windows)]
+        "associate-boards" => Ok(json!(document_association::associate()?)),
         #[cfg(windows)]
         "check-update" => updater::check(input(&payload, "token").trim()).await,
         #[cfg(windows)]

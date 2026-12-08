@@ -2,10 +2,13 @@
 
 function startFrameVideo(config) {
   const state = { active: true, playing: config.playing, muted: config.muted !== false, repeats: true, range: [0, 100], time: config.time };
+  let { pixels, interval } = config.preview;
   const paint = document.createElement('canvas');
   const context = paint.getContext('2d', { alpha: false });
   let lastFrame = -1;
   let sampleAt = 0;
+  let frameAt = 0;
+  let timer;
   let encoding = false;
   let stopped = false;
   let loadingSince = performance.now();
@@ -34,8 +37,17 @@ function startFrameVideo(config) {
       if (!state.playing && value === true && !hasFrame) loadingSince = performance.now();
       state.playing = value === true;
     }
+    if (action === 'preview') {
+      if (pixels !== value.pixels) lastFrame = -1;
+      pixels = value.pixels;
+      interval = value.interval;
+      frameAt = 0;
+    }
     if (action === 'mute') state.muted = value !== false;
-    if (action === 'seek') state.seek = value;
+    if (action === 'seek') {
+      state.seek = value;
+      frameAt = 0;
+    }
     if (action === 'loop') {
       state.repeats = value.enabled;
       state.range = value.range;
@@ -44,6 +56,7 @@ function startFrameVideo(config) {
       state.active = false;
       stopped = true;
     }
+    if (['show', 'hide', 'play', 'seek', 'preview', 'close'].includes(action)) tick();
   };
 
   function currentVideo() {
@@ -117,8 +130,8 @@ function startFrameVideo(config) {
       notify({ status: { state: 'video', width: video.videoWidth, height: video.videoHeight,
         duration, time: video.currentTime, ended: video.ended && (!state.repeats || !duration), muted: video.muted } });
     }
-    if (encoding || video.readyState < 2 || video.seeking || lastFrame === video.currentTime) return;
-    const scale = Math.min(1, 700 / Math.max(video.videoWidth, video.videoHeight));
+    if (encoding || now + 5 < frameAt || video.readyState < 2 || video.seeking || lastFrame === video.currentTime) return;
+    const scale = Math.min(1, pixels / Math.max(video.videoWidth, video.videoHeight));
     const width = Math.max(1, Math.round(video.videoWidth * scale));
     const height = Math.max(1, Math.round(video.videoHeight * scale));
     if (paint.width !== width) paint.width = width;
@@ -126,6 +139,7 @@ function startFrameVideo(config) {
     try {
       context.drawImage(video, 0, 0, width, height);
       lastFrame = video.currentTime;
+      frameAt = now + interval;
       encoding = true;
       paint.toBlob(blob => {
         if (!blob || !state.active || stopped) { encoding = false; return; }
@@ -155,8 +169,15 @@ function startFrameVideo(config) {
   }
 
   function tick() {
+    clearTimeout(timer);
+    if (stopped || !state.active) return;
     advance();
-    if (!stopped) setTimeout(tick, state.active ? 50 : 350);
+    if (stopped) return;
+    const [start, end] = state.range;
+    const customLoop = state.repeats && (start > 0 || end < 100);
+    const delay = !hasFrame ? 50 : !state.playing ? 100 :
+      customLoop ? Math.min(50, Math.max(16, frameAt - performance.now())) : interval;
+    timer = setTimeout(tick, delay);
   }
   tick();
 }

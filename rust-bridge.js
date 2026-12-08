@@ -99,6 +99,7 @@
     controlWebsiteSession: (id, type, value) => request('website-live-control', { id, type, value }),
     openWebsite: link => request('open-website', { link }),
     checkUpdate: token => request('check-update', { token }),
+    associateBoards: () => request('associate-boards'),
     installUpdate: (version, token, board) => request('install-update', { version, token, board }),
     startupBoard: () => request('startup-board'),
     beginCompression: (name, source) => request('transfer-begin', { name, source }),
@@ -112,11 +113,11 @@
     menu: (kind, options) => request('menu', { kind, options }),
     onWindowState: callback => event.listen('frame-window-state', ({ payload }) => callback(payload)),
     onCommand: callback => event.listen('frame-command', ({ payload }) => callback(payload.command, payload.value)),
-    startVideoCanvas: (id, link, playing, time, muted) => {
+    startVideoCanvas: (id, link, playing, time, muted, preview) => {
       if (channels.has(id)) return channels.get(id).then(() => request('web-video-control', { id, type: 'show' }));
       const frames = new core.Channel();
       frames.onmessage = data => frameCallback?.(id, data);
-      const ready = core.invoke('start_web_video', { id, link, playing, time, muted, frames }).catch(error => {
+      const ready = core.invoke('start_web_video', { id, link, playing, time, muted, preview, frames }).catch(error => {
         channels.delete(id);
         throw error;
       });

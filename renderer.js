@@ -567,6 +567,11 @@ function renderView() {
   }
   if (selected.size === 1) positionVideoNote(selected.values().next().value);
   organization.cameraChanged();
+  const previewScale = videoPreviewScale();
+  if (lastVideoPreviewScale !== previewScale) {
+    lastVideoPreviewScale = previewScale;
+    if (webVideoItems.size) scheduleWebVideoPreviews();
+  }
 }
 
 function screenPoint(event) {
@@ -796,6 +801,7 @@ function renderItem(item) {
       renderSelectionFrame();
     });
   }
+  if (item.videoCanvasVisible) scheduleWebVideoPreviews();
 }
 
 function arrowSilhouette([start, tip, upper, , lower]) {
@@ -1022,8 +1028,49 @@ const webVideoItems = new Map();
 const idleVideoQueue = new Set();
 const idleVideoSlots = new Set();
 const parkedVideoPlayers = new Map();
+const nativeVideoStills = new Map();
+const nativeVideoReleases = new Set();
+const webVideoPreviewSizes = [192, 256, 384, 512, 700];
 let closingIdlePreviews = 0;
 let previewScheduler;
+let webVideoPreviewUpdate;
+let lastVideoPreviewScale;
+let nativeVideoReleaseBatch;
+
+function videoPreviewScale() {
+  return view.scale * Math.min(devicePixelRatio, 2);
+}
+
+function webVideoPreview(item) {
+  const focused = item.videoHovered || loopItem === item || selected.size === 1 && selected.has(item);
+  const displayed = Math.max(item.width, item.height) * videoPreviewScale();
+  const minimum = focused ? 384 : 192;
+  const target = Math.max(minimum, displayed);
+  const pixels = webVideoPreviewSizes.find(size => size >= target) ?? 700;
+  return { pixels, interval: !item.videoCanvasActive ? 160 : item.videoPaused ? 100 : focused ? 50 : 83 };
+}
+
+function updateWebVideoPreview(item) {
+  if (!api.webVideoCanvas || !item.videoCanvasVisible) return;
+  const preview = webVideoPreview(item);
+  if (item.webVideoPreview?.pixels === preview.pixels && item.webVideoPreview.interval === preview.interval) return;
+  item.webVideoPreview = preview;
+  controlVideoCanvas(item, 'preview', preview);
+}
+
+function scheduleWebVideoPreviews() {
+  if (!api.webVideoCanvas || webVideoPreviewUpdate) return;
+  webVideoPreviewUpdate = requestAnimationFrame(() => {
+    webVideoPreviewUpdate = 0;
+    webVideoItems.forEach(updateWebVideoPreview);
+  });
+}
+
+function needsIdleWebVideo(item) {
+  const poster = item.poster;
+  return !item.videoHasFrame && !item.videoPreviewDeferred &&
+    (!poster || poster.complete && !poster.naturalWidth);
+}
 
 function scheduleIdlePreviews() {
   if (previewScheduler || !idleVideoQueue.size || idleVideoSlots.size + closingIdlePreviews >= 2) return;
@@ -1032,7 +1079,7 @@ function scheduleIdlePreviews() {
     while (idleVideoQueue.size && idleVideoSlots.size + closingIdlePreviews < 2) {
       const item = idleVideoQueue.values().next().value;
       idleVideoQueue.delete(item);
-      if (!item.node.isConnected || !item.videoVisible || document.hidden || item.videoHasFrame || item.videoFailed || item.videoPreviewDeferred) continue;
+      if (!item.node.isConnected || item.node.hidden || !item.videoVisible || document.hidden || item.videoFailed || !needsIdleWebVideo(item)) continue;
       idleVideoSlots.add(item);
       setWebVideoVisibility(item, true, false, false);
     }
@@ -1053,6 +1100,7 @@ function closeVideoPlayer(item) {
   const id = item.canvasPlayerId;
   item.canvasPlayerId = null;
   item.videoReady = false;
+  item.webVideoPreview = null;
   if (!id) {
     releaseIdleSlot(item);
     return;
@@ -1085,10 +1133,6 @@ const mediaObserver = new IntersectionObserver((entries, observer) => {
       continue;
     }
     item.videoVisible = visible;
-    if (visible && item.type === 'video' && !item.media.hasAttribute('src')) {
-      if (item.thumbnail) item.media.poster = item.thumbnail;
-      item.media.src = item.src;
-    }
     syncVideoPlayback(item);
   }
   void websiteCards.flush();
@@ -1117,10 +1161,11 @@ function setWebVideoVisibility(item, visible, active, playing) {
     if (wasVisible) return;
     if (!item.canvasPlayerId) {
       item.canvasPlayerId = ++nextVideoID;
+      item.webVideoPreview = webVideoPreview(item);
       webVideoItems.set(item.canvasPlayerId, item);
     }
     const id = item.canvasPlayerId;
-    (api.startVideoCanvas ?? api.startTikTokCanvas)(id, item.path, playing, item.time, item.muted)
+    (api.startVideoCanvas ?? api.startTikTokCanvas)(id, item.path, playing, item.time, item.muted, item.webVideoPreview)
       .then(() => {
         if (webVideoItems.get(id) !== item || !item.videoCanvasVisible) return;
         applyRange(item);
@@ -1137,6 +1182,63 @@ function setWebVideoVisibility(item, visible, active, playing) {
       parkedVideoPlayers.set(item, setTimeout(() => closeVideoPlayer(item), 1000));
       if (parkedVideoPlayers.size > 2) closeVideoPlayer(parkedVideoPlayers.keys().next().value);
     }
+  }
+}
+
+function discardNativeVideoStill(item) {
+  nativeVideoStills.get(item)?.remove();
+  nativeVideoStills.delete(item);
+}
+
+function keepNativeVideoStill(item) {
+  const { media } = item;
+  if (media.readyState < 2 || !media.videoWidth || !media.videoHeight) return;
+  const still = document.createElement('canvas');
+  const scale = Math.min(1, 320 / Math.max(media.videoWidth, media.videoHeight));
+  still.width = Math.max(1, Math.round(media.videoWidth * scale));
+  still.height = Math.max(1, Math.round(media.videoHeight * scale));
+  still.className = 'native-video-still';
+  try {
+    still.getContext('2d', { alpha: false }).drawImage(media, 0, 0, still.width, still.height);
+  } catch { return; }
+  discardNativeVideoStill(item);
+  if (nativeVideoStills.size >= 24) discardNativeVideoStill(nativeVideoStills.keys().next().value);
+  media.after(still);
+  nativeVideoStills.set(item, still);
+}
+
+function releaseNativeVideos() {
+  nativeVideoReleaseBatch = null;
+  for (let count = 0; count < 3 && nativeVideoReleases.size; count++) {
+    const item = nativeVideoReleases.values().next().value;
+    nativeVideoReleases.delete(item);
+    const { media } = item;
+    if (!media.hasAttribute('src')) continue;
+    item.resumeVideoAt ??= item.pausedVideoTime ?? media.currentTime;
+    keepNativeVideoStill(item);
+    media.pause();
+    media.removeAttribute('src');
+    media.load();
+  }
+  if (nativeVideoReleases.size) nativeVideoReleaseBatch = setTimeout(releaseNativeVideos, 32);
+}
+
+function syncNativeVideoSource(item, visible) {
+  const { media } = item;
+  if (visible || !document.hidden && loopItem === item) {
+    clearTimeout(item.videoReleaseTimer);
+    item.videoReleaseTimer = null;
+    nativeVideoReleases.delete(item);
+    if (!media.hasAttribute('src')) {
+      if (item.thumbnail) media.poster = item.thumbnail;
+      media.src = item.src;
+    }
+  } else if (item.localVideo && media.hasAttribute('src') && !item.videoReleaseTimer && !nativeVideoReleases.has(item)) {
+    item.videoReleaseTimer = setTimeout(() => {
+      item.videoReleaseTimer = null;
+      nativeVideoReleases.add(item);
+      nativeVideoReleaseBatch ||= setTimeout(releaseNativeVideos, 32);
+    }, 4000);
   }
 }
 
@@ -1163,6 +1265,7 @@ function removeReference(item) {
 function failVideoCanvas(item, message) {
   clearTimeout(item.videoLoadTimeout);
   item.videoFailed = true;
+  item.videoError = message;
   item.playing = false;
   closeVideoPlayer(item);
   showMediaError(item, message);
@@ -1189,7 +1292,7 @@ function failVideoCanvas(item, message) {
   if (durationChanged) videoNoteDurationChanged(item);
   const stopped = status.ended && item.playing;
   if (stopped) setPlayback(item, false);
-  refreshVideoCard(item);
+  refreshVisibleVideoTimeline(item);
   if (loopItem === item) {
     if (durationChanged) refreshLoop();
     else {
@@ -1332,11 +1435,17 @@ function addItem(data, position, id = ++nextID) {
       poster.className = 'web-video-poster';
       poster.referrerPolicy = 'no-referrer';
       poster.addEventListener('load', () => {
-        if (item.videoHasFrame || item.videoFailed) return;
+        if (item.videoHasFrame || !item.node.isConnected) return;
         initialMediaSize(item, poster.naturalWidth, poster.naturalHeight);
+        if (item.videoFailed) {
+          showMediaError(item, item.videoError);
+          return;
+        }
         poster.hidden = false;
         loading.classList.add('has-poster');
+        syncVideoPlayback(item);
       }, { once: true });
+      poster.addEventListener('error', () => syncVideoPlayback(item), { once: true });
       node.insertBefore(poster, loading);
       poster.src = item.thumbnail;
     }
@@ -1360,6 +1469,7 @@ function addItem(data, position, id = ++nextID) {
       });
       media.src = item.src;
     } else {
+      item.localVideo = !/^https?:\/\//i.test(item.path);
       media.preload = 'metadata';
       media.muted = true;
       media.loop = item.loopEnabled;
@@ -1367,28 +1477,50 @@ function addItem(data, position, id = ++nextID) {
       trackNativeSound(item, media);
       media.addEventListener('loadedmetadata', () => {
         item.duration = media.duration;
+        const resume = item.resumeVideoAt;
+        delete item.resumeVideoAt;
+        if (resume !== undefined && hasDuration(item)) media.currentTime = clamp(resume, 0, media.duration);
         if (media.audioTracks && !media.audioTracks.length) item.soundButton.hidden = true;
         applyVideoSize(item, media.videoWidth, media.videoHeight);
         videoNoteDurationChanged(item);
         if (loopItem === item) refreshLoop();
+        if (resume !== undefined) syncVideoPlayback(item);
       });
+      const clearStill = () => {
+        if (!media.seeking && media.readyState >= 2 && item.resumeVideoAt === undefined) discardNativeVideoStill(item);
+      };
+      media.addEventListener('loadeddata', clearStill);
+      media.addEventListener('seeked', clearStill);
       media.addEventListener('resize', () => applyVideoSize(item, media.videoWidth, media.videoHeight));
       media.addEventListener('timeupdate', () => {
+        if (!media.hasAttribute('src') || item.resumeVideoAt !== undefined) return;
         enforceVideoRange(item, media.currentTime);
         item.time = media.currentTime;
-        refreshVideoCard(item);
+        refreshVisibleVideoTimeline(item);
         if (loopItem === item) refreshPlayhead();
       });
       media.addEventListener('ended', () => setPlayback(item, false));
       let frameCallback;
       if (media.requestVideoFrameCallback) {
         const watch = (_, frame) => {
+          frameCallback = undefined;
           enforceVideoRange(item, frame.mediaTime);
-          if (item.node.isConnected) frameCallback = media.requestVideoFrameCallback(watch);
+          item.watchVideoRange();
         };
-        frameCallback = media.requestVideoFrameCallback(watch);
+        item.watchVideoRange = () => {
+          const [start, end] = rangeOf(item);
+          const watching = item.playing && item.loopEnabled && (start > 0 || end < 100);
+          if (watching && frameCallback === undefined) frameCallback = media.requestVideoFrameCallback(watch);
+          if (!watching && frameCallback !== undefined) {
+            media.cancelVideoFrameCallback(frameCallback);
+            frameCallback = undefined;
+          }
+        };
       }
       item.disposeMedia = () => {
+        clearTimeout(item.videoReleaseTimer);
+        nativeVideoReleases.delete(item);
+        discardNativeVideoStill(item);
         if (frameCallback !== undefined) media.cancelVideoFrameCallback(frameCallback);
         media.pause();
         media.removeAttribute('src');
@@ -1408,6 +1540,7 @@ function addItem(data, position, id = ++nextID) {
       if (event.pointerType === 'touch') return;
       item.videoHovered = true;
       syncVideoPlayback(item);
+      refreshVideoCard(item);
     });
     node.addEventListener('pointerleave', () => {
       item.videoHovered = false;
@@ -2358,6 +2491,7 @@ function seekVideo(item, percent) {
   if (!item.playing) item.pausedVideoTime = item.time;
   if (usesVideoCanvas(item)) controlVideoCanvas(item, 'seek', percent);
   else if (item.type === 'youtube') sendPlayer(item, 'seek', percent);
+  else if (!item.media.hasAttribute('src') || item.resumeVideoAt !== undefined) item.resumeVideoAt = item.time;
   else item.media.currentTime = item.time;
   refreshVideoCard(item);
   if (loopItem === item) refreshPlayhead();
@@ -2366,6 +2500,10 @@ function seekVideo(item, percent) {
 function videoCardTime(item) {
   if (Number.isFinite(item.videoCardSeek)) return item.duration * item.videoCardSeek / 100;
   return item.pausedVideoTime ?? item.time;
+}
+
+function refreshVisibleVideoTimeline(item) {
+  if (item.videoHovered || item.videoControls?.contains(document.activeElement)) refreshVideoCard(item);
 }
 
 function refreshVideoCard(item) {
@@ -2409,6 +2547,7 @@ function flushVideoCardSeek(item) {
 
 function mountVideoControls(item, overlay) {
   const controls = document.createElement('div');
+  controls.addEventListener('focusin', () => refreshVideoCard(item));
   controls.className = 'video-card-controls';
   controls.setAttribute('role', 'group');
   controls.setAttribute('aria-label', 'Video playback');
@@ -2595,6 +2734,7 @@ function applyRange(item) {
     sendPlayer(item, 'loop', range);
   } else {
     item.media.loop = item.loopEnabled;
+    item.watchVideoRange?.();
   }
 }
 
@@ -2647,14 +2787,17 @@ scrub.addEventListener('input', () => {
 function openLoop(item) {
   if (!isVideo(item)) return;
   loopItem = item;
+  syncVideoPlayback(item);
   loopPanel.hidden = false;
   slider.noUiSlider.set(rangeOf(item));
   refreshLoop();
 }
 
 function closeLoop() {
+  const item = loopItem;
   loopItem = null;
   loopPanel.hidden = true;
+  if (item) syncVideoPlayback(item);
 }
 
 function setPlayback(item, playing) {
@@ -2673,20 +2816,24 @@ function syncVideoPlayback(item) {
   const visible = item.videoVisible && !item.node.hidden && !document.hidden;
   const singleSelected = gesture?.kind !== 'marquee' && selected.size === 1 && selected.has(item);
   const active = visible && (item.videoHovered || singleSelected || item.marqueePlayback && !item.videoPaused);
-  const playing = active && !item.videoPaused;
   if (usesVideoCanvas(item)) {
-    const wantsIdle = visible && !active && !item.videoHasFrame && !item.videoPreviewDeferred;
+    const wantsIdle = visible && !active && needsIdleWebVideo(item);
     if (!wantsIdle) idleVideoQueue.delete(item);
     if (active) releaseIdleSlot(item);
     const showIdle = wantsIdle && idleVideoSlots.has(item);
-    setWebVideoVisibility(item, active || showIdle, active, playing);
+    setWebVideoVisibility(item, active || showIdle, active, active && !item.videoPaused);
+    updateWebVideoPreview(item);
     if (wantsIdle && !showIdle) {
       idleVideoQueue.add(item);
       scheduleIdlePreviews();
     }
+  } else if (item.type === 'video') {
+    syncNativeVideoSource(item, visible);
   }
+  const playing = active && !item.videoPaused && item.resumeVideoAt === undefined;
   if (item.playing === playing) return;
   item.playing = playing;
+  item.watchVideoRange?.();
   refreshVideoCard(item);
   if (playing && hasDuration(item)) {
     const [start, end] = item.loopEnabled ? rangeOf(item) : [0, 100];
@@ -3505,6 +3652,10 @@ async function run(action, value) {
       case 'organize': organization.open(); break;
       case 'board-health': await boardHealth.open(); break;
       case 'check-updates': await openUpdates(); break;
+      case 'associate-boards':
+        if (api.associateBoards) toast(await api.associateBoards() ? 'Windows now uses Frame for .frame boards.' :
+          'Choose Frame for .frame files in Windows Settings.', 6500);
+        break;
       case 'show-recovery':
         if (healthDialog.open) healthDialog.close();
         await boardRecovery.open();

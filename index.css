@@ -197,6 +197,7 @@ i[data-icon] > svg.lucide { display: block; width: var(--frame-icon-size); heigh
 .reference img, .reference video { object-fit: contain; }
 .reference .web-video-canvas { background: var(--ui-surface-2); }
 .reference .web-video-poster { position: absolute; inset: 0; }
+.reference .native-video-still { position: absolute; inset: 0; object-fit: contain; border-radius: inherit; }
 .video-loading { position: absolute; inset: 0; display: grid; place-items: center; color: var(--ui-fg-muted); pointer-events: none; font-size: var(--ui-text-xs); }
 .video-loading.has-poster { opacity: 0; }
 .mixed-card { height: 100%; overflow: hidden; display: grid; align-content: start; gap: var(--ui-space-1); padding: var(--ui-pad); }

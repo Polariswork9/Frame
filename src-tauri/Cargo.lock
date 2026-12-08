@@ -1036,7 +1036,7 @@ dependencies = [
 
 [[package]]
 name = "frame"
-version = "2.8.0"
+version = "2.9.0"
 dependencies = [
  "arboard",
  "base64 0.22.1",
@@ -1062,6 +1062,8 @@ dependencies = [
  "uuid",
  "webview2-com",
  "windows-core",
+ "windows-sys 0.61.2",
+ "winreg",
  "zip",
 ]
 

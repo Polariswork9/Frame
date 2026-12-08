@@ -1,6 +1,6 @@
 [package]
 name = "frame"
-version = "2.8.0"
+version = "2.9.0"
 description = "Desktop reference board for mixed media"
 edition = "2024"
 
@@ -34,6 +34,8 @@ semver = "1"
 sha2 = "0.11"
 webview2-com = "0.39"
 windows-core = "0.62"
+windows-sys = { version = "0.61", features = ["Win32_UI_Shell"] }
+winreg = "0.56"
 
 [features]
 default = ["custom-protocol"]

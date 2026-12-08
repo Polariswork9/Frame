@@ -5,7 +5,7 @@ use std::{
     collections::HashMap,
     sync::{
         Arc, Mutex, OnceLock,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -31,8 +31,37 @@ struct VideoSample {
     jpeg: Option<String>,
 }
 
-fn active_players() -> &'static Mutex<HashMap<u32, Arc<AtomicBool>>> {
-    static PLAYERS: OnceLock<Mutex<HashMap<u32, Arc<AtomicBool>>>> = OnceLock::new();
+#[derive(Clone, Copy, Deserialize, Serialize)]
+pub struct Preview {
+    pixels: u32,
+    interval: u64,
+}
+
+impl Default for Preview {
+    fn default() -> Self {
+        Self {
+            pixels: 700,
+            interval: 50,
+        }
+    }
+}
+
+impl Preview {
+    fn bounded(self) -> Self {
+        Self {
+            pixels: self.pixels.clamp(160, 700),
+            interval: self.interval.clamp(50, 200),
+        }
+    }
+}
+
+struct Player {
+    active: AtomicBool,
+    interval: AtomicU64,
+}
+
+fn active_players() -> &'static Mutex<HashMap<u32, Arc<Player>>> {
+    static PLAYERS: OnceLock<Mutex<HashMap<u32, Arc<Player>>>> = OnceLock::new();
     PLAYERS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -105,6 +134,7 @@ pub async fn start_web_video(
     playing: bool,
     time: f64,
     muted: bool,
+    preview: Option<Preview>,
     frames: Channel<Response>,
 ) -> Result<(), String> {
     if window.label() != "main" {
@@ -115,7 +145,8 @@ pub async fn start_web_video(
         return script(&existing, "show", &Value::Null);
     }
     let (url, media, provider) = page(&link)?;
-    let config = json!({"provider":provider,"postId":media.video_id,"playing":playing,"time":time.max(0.0),"muted":muted});
+    let preview = preview.unwrap_or_default().bounded();
+    let config = json!({"provider":provider,"postId":media.video_id,"playing":playing,"time":time.max(0.0),"muted":muted,"preview":preview});
     let initialization = format!(
         "{}\nstartFrameVideo({config});",
         include_str!("web-video-page.js")
@@ -127,7 +158,7 @@ pub async fn start_web_video(
         .on_navigation(move |url| allowed(url, provider))
         .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
         .initialization_script(initialization).build().map_err(err)?;
-    if let Err(error) = attach_frame_channel(&source, window.clone(), id, frames) {
+    if let Err(error) = attach_frame_channel(&source, window.clone(), id, preview, frames) {
         let _ = source.destroy();
         return Err(error);
     }
@@ -139,14 +170,18 @@ fn attach_frame_channel(
     source: &WebviewWindow,
     main: WebviewWindow,
     id: u32,
+    preview: Preview,
     frames: Channel<Response>,
 ) -> Result<(), String> {
     use webview2_com::ExecuteScriptCompletedHandler;
-    let active = Arc::new(AtomicBool::new(true));
+    let state = Arc::new(Player {
+        active: AtomicBool::new(true),
+        interval: AtomicU64::new(preview.interval),
+    });
     active_players()
         .lock()
         .map_err(err)?
-        .insert(id, active.clone());
+        .insert(id, state.clone());
     source
         .with_webview(|view| unsafe {
             if let Ok(core) = view
@@ -165,11 +200,13 @@ fn attach_frame_channel(
     let (send, receive) = std::sync::mpsc::sync_channel::<VideoSample>(2);
     std::thread::spawn(move || {
         while let Some(source) = app.get_webview_window(&label) {
-            std::thread::sleep(Duration::from_millis(if active.load(Ordering::Relaxed) {
-                48
-            } else {
-                200
-            }));
+            std::thread::sleep(Duration::from_millis(
+                if state.active.load(Ordering::Relaxed) {
+                    state.interval.load(Ordering::Relaxed) - 2
+                } else {
+                    200
+                },
+            ));
             for sample in receive.try_iter() {
                 if let Some(status) = sample.status {
                     let _ = main.emit("frame-web-video-status", Status { id, status });
@@ -180,7 +217,7 @@ fn attach_frame_channel(
                     }
                 }
             }
-            if !active.load(Ordering::Relaxed) || pending.swap(true, Ordering::Relaxed) {
+            if !state.active.load(Ordering::Relaxed) || pending.swap(true, Ordering::Relaxed) {
                 continue;
             }
             let (sender, callback_pending) = (send.clone(), pending.clone());
@@ -222,6 +259,7 @@ fn attach_frame_channel(
     _: &WebviewWindow,
     _: WebviewWindow,
     _: u32,
+    _: Preview,
     _: Channel<Response>,
 ) -> Result<(), String> {
     Err("Web video playback is supported on Windows.".into())
@@ -265,9 +303,18 @@ pub fn control(app: &AppHandle, payload: &Value) -> Result<(), String> {
         player.destroy().map_err(err)
     } else {
         if matches!(action, "show" | "hide") {
-            if let Some(active) = active_players().lock().map_err(err)?.get(&(id as u32)) {
-                active.store(action == "show", Ordering::Relaxed);
+            if let Some(state) = active_players().lock().map_err(err)?.get(&(id as u32)) {
+                state.active.store(action == "show", Ordering::Relaxed);
             }
+        }
+        if action == "preview" {
+            let preview = serde_json::from_value::<Preview>(payload["value"].clone())
+                .map_err(err)?
+                .bounded();
+            if let Some(state) = active_players().lock().map_err(err)?.get(&(id as u32)) {
+                state.interval.store(preview.interval, Ordering::Relaxed);
+            }
+            return script(&player, action, &json!(preview));
         }
         script(&player, action, &payload["value"])
     }

@@ -13,7 +13,7 @@ Frame là bảng tham chiếu đa phương tiện cho Windows, chạy trên Rust
 - Mở **Palette** ở vùng thao tác của ảnh hoặc nút **Palette options** trên dải màu. Bấm **Remove palette** để xóa dải màu, hoặc **Extract again** để trích lại. Có thể hoàn tác bằng **Ctrl+Z**.
 - Chọn ảnh rồi dùng **Palette**. Frame lấy cả màu chủ đạo lẫn màu nhấn và lưu bộ màu cùng board. Bấm một màu để sao chép mã hex hoặc mở **Use palette colors** để dùng với công cụ vẽ. Bấm **Extract again** trong bảng màu để tính lại palette đã lưu. Với ảnh online, máy chủ cần cho phép trình duyệt đọc pixel.
 - Phát âm thanh ngay trên thẻ. Với mô hình glTF, GLB, OBJ, STL, PLY, FBX, 3MF hoặc USDZ tương thích, bấm **Orbit**, kéo để xoay và cuộn hoặc dùng nút zoom để phóng to mô hình. Bấm **Done** để quay về canvas.
-- Audio và video mặc định tắt tiếng. Video chạy khi rê chuột lên thẻ hoặc chọn riêng một video. Nút loa bật hoặc tắt âm thanh của từng thẻ.
+- Audio và video mặc định tắt tiếng. Video chạy khi rê chuột, chọn riêng một video hoặc quét chọn một cụm. Khi phát cụm, preview video web thay đổi độ phân giải theo kích thước thẻ và ưu tiên độ mượt cho thẻ đang thao tác. Clip cục bộ ở ngoài vùng nhìn đủ lâu sẽ nhả bộ giải mã rồi tiếp tục ở vị trí cũ khi quay lại. Nút loa bật hoặc tắt âm thanh của từng thẻ.
 - PDF, bảng tính, phông chữ, lưu trữ, ảnh HEIC và Camera RAW hiện dưới dạng thẻ tệp. Thẻ văn bản, Markdown, CSV và mã nguồn có đoạn xem trước ngắn. **Open file** mở tệp trong ứng dụng mặc định.
 - Kéo từ vùng trống để quét chọn. Giữ **Shift** để chọn thêm. **Ctrl+D** nhân bản vùng chọn. **Ctrl+Z** hoàn tác, **Ctrl+Shift+Z** làm lại.
 - Kéo góc khung chọn chung để scale nhiều thẻ cùng tỷ lệ quanh góc đối diện. Dùng **Ctrl+Shift+]** để đưa vùng chọn lên trên cùng hoặc **Ctrl+Shift+[** để đưa xuống dưới cùng. Chọn thẻ giữ nguyên thứ tự lớp.
@@ -35,6 +35,8 @@ Frame là bảng tham chiếu đa phương tiện cho Windows, chạy trên Rust
 - Chọn video cục bộ rồi mở **More selection actions → Compress video** để nén ở mức 1080p hoặc 720p. Frame chỉ thay clip trên bảng khi kết quả nhỏ hơn, giữ nguyên tệp nguồn, ghi chú và loop. Các video đã nén được lưu bên trong `.frame` khi bấm **Save**.
 
 **Save** và **Save As** lưu bảng cùng ảnh, video, audio, mô hình và các tệp nguồn cục bộ vào một file `.frame`. Để chia sẻ bảng, gửi file này và mở bằng Frame 2.1 trở lên. Frame giữ link video và các tài nguyên trực tuyến dưới dạng URL, nên nội dung đó cần Internet. Khi lưu bảng cũ hoặc bảng AnimRef `.purgif`, Frame đóng gói các tệp nguồn hiện có.
+
+Để file `.frame` có icon tài liệu riêng trong Explorer và mở được khi nhấp đúp, mở menu tên board → **Associate .frame files with Windows**. Nếu Windows đang dùng ứng dụng khác cho `.frame`, chọn Frame trong **Default apps**. Bản portable không yêu cầu cài đặt hay quyền quản trị. Dùng lại tùy chọn này nếu chuyển `Frame.exe` sang thư mục khác.
 
 ## Chạy và đóng gói
 
