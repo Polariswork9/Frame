@@ -83,6 +83,8 @@ i[data-icon] > svg.lucide { display: block; width: var(--frame-icon-size); heigh
 .tool-shelf[data-menu-below] .tool-menu { inset-block: calc(100% + var(--ui-space-2)) auto; }
 .tool-menu button { display: flex; align-items: center; gap: var(--ui-space-2); }
 .tool-menu kbd { margin-inline-start: auto; }
+.tool-color-row { display: flex; align-items: center; justify-content: space-between; gap: var(--ui-space-3); padding: var(--ui-space-2); font-size: var(--ui-text-sm); white-space: nowrap; }
+.tool-color-row input { width: var(--ui-h-sm); height: var(--ui-h-sm); padding: var(--ui-space-1); cursor: pointer; }
 #world { position: absolute; inset: 0; transform-origin: 0 0; pointer-events: none; }
 #empty {
   position: absolute; inset-block-start: 50%; inset-inline-start: 50%; transform: translate(-50%, -50%);
@@ -125,6 +127,11 @@ i[data-icon] > svg.lucide { display: block; width: var(--frame-icon-size); heigh
 .mixed-card { height: 100%; overflow: hidden; display: grid; align-content: start; gap: var(--ui-space-1); padding: var(--ui-pad); }
 .mixed-card strong, .mixed-card small { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mixed-card small { color: var(--ui-fg-muted); font-size: var(--ui-text-xs); }
+.website-card { grid-template-rows: minmax(0, 1fr) auto auto auto; }
+.website-preview { display: grid; place-items: center; min-height: 0; background: var(--ui-ink-soft); border-radius: var(--ui-radius-sm); color: var(--ui-fg-muted); overflow: hidden; }
+.website-preview img { width: 100%; height: 100%; object-fit: cover; }
+.website-preview i { display: inline-flex; }
+.website-preview svg { width: 28px; height: 28px; }
 .mixed-card audio { width: 100%; height: var(--ui-h-sm); }
 .audio-card strong { padding-inline-end: var(--ui-h-sm); }
 .media-sound {
@@ -179,6 +186,10 @@ i[data-icon] > svg.lucide { display: block; width: var(--frame-icon-size); heigh
 .video-note-popover button.ui-menu-item { width: 100%; text-align: start; overflow-wrap: anywhere; }
 .mixed-card button { justify-self: start; }
 .mixed-card pre { white-space: pre-wrap; overflow-wrap: anywhere; overflow: hidden; color: var(--ui-fg-muted); font: var(--ui-text-xs)/1.4 var(--ui-font-mono); margin: 0; }
+#palette-swatches { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--ui-space-2); margin-top: var(--ui-space-3); }
+.palette-swatch { display: grid; gap: var(--ui-space-2); height: auto; padding: var(--ui-space-2); }
+.palette-swatch span { height: var(--ui-h-md); background: var(--swatch); border-radius: var(--ui-radius-sm); border: 1px solid var(--ui-border); }
+#compression-progress { width: 100%; accent-color: var(--ui-primary); }
 .reference .model-canvas { background: var(--ui-surface-2); }
 .reference .model-canvas.orbiting { pointer-events: auto; touch-action: none; cursor: grab; }
 .model-actions { position: absolute; inset-block-end: var(--ui-space-2); inset-inline-end: var(--ui-space-2); display: flex; align-items: center; gap: var(--ui-space-1); }

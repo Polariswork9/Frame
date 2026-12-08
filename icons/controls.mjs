@@ -1,6 +1,6 @@
 import {
   createElement, ArrowUpRight, ChevronDown, Circle, CircleHelp, Copy, Eraser, Focus, FolderOpen, Grid2x2,
-  Highlighter, ImagePlus, Link2, Maximize, MessageSquarePlus, Minimize, Minus, Paintbrush, Pause, Pencil, Pin, PinOff, Play, Plus,
+  Globe, Highlighter, ImagePlus, Link2, Maximize, MessageSquarePlus, Minimize, Minus, Minimize2, Paintbrush, Palette, Pause, Pencil, Pin, PinOff, Play, Plus,
   RectangleHorizontal, Repeat2, RotateCw, Save, Shapes, SkipBack, Trash2, Type, Volume2, VolumeX, X,
   ZoomIn, ZoomOut,
 } from 'lucide';
@@ -9,6 +9,7 @@ const controls = {
   chevron: ChevronDown, pin: PinOff, 'pin-active': Pin, minus: Minus, square: Maximize,
   restore: Minimize, close: X, pen: Pencil, marker: Highlighter, eraser: Eraser, note: Type, shape: Shapes,
   'shape-style': Paintbrush,
+  palette: Palette, compress: Minimize2, website: Globe,
   'video-note': MessageSquarePlus,
   rectangle: RectangleHorizontal, ellipse: Circle, arrow: ArrowUpRight, folder: FolderOpen,
   save: Save, link: Link2, plus: Plus, 'add-media': ImagePlus, grid: Grid2x2, fit: Focus,

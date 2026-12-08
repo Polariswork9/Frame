@@ -39,7 +39,8 @@ let editedVideoNote;
 let openShelfMenu;
 let shelfDrag;
 let shelfPosition;
-let ink = '#d8fa75';
+const inkColors = { pen: '#d8fa75', marker: '#d8fa75' };
+let textColor;
 let gesture;
 let windowGesture;
 let suppressContextMenu = false;
@@ -108,9 +109,34 @@ function refreshStatus() {
   element('open-loop').hidden = !isVideo(single);
   element('add-video-note').hidden = !isVideo(single);
   element('edit-shape-style').hidden = !single?.shape;
+  element('extract-palette').hidden = single?.type !== 'image';
+  element('compress-video').hidden = !canCompress(single);
   empty.hidden = items.length > 0 || Boolean(drawingHint);
   element('toolbar-media').classList.toggle('ui-btn--primary', empty.hidden);
   element('toolbar-media').classList.toggle('ui-btn--outline', !empty.hidden);
+}
+
+function refreshInkColor() {
+  const current = inkColors[inkTool] || inkColors.pen;
+  element('ink-color').value = current;
+  for (const button of element('ink-menu').querySelectorAll('[data-color]')) {
+    button.setAttribute('aria-checked', String(button.dataset.color === current));
+  }
+}
+
+function applyTextColor(color) {
+  textColor = color;
+  element('text-color').value = color;
+  const item = selected.size === 1 ? selected.values().next().value : null;
+  if (item?.type === 'text') {
+    if (item.textColor === color) return;
+    const before = historyState();
+    item.textColor = color;
+    item.media.style.color = color;
+    changed(before);
+  } else {
+    setTool('note');
+  }
 }
 
 function refreshDirty() {
@@ -151,12 +177,16 @@ function restoreHistory(from, to) {
   items.length = 0;
   for (const data of snapshot.items) {
     const item = current.get(data.id);
-    if (!item) {
+    if (!item || item.path !== data.path && item.type !== 'text') {
+      if (item) removeReference(item);
       addItem(data, undefined, data.id);
       continue;
     }
     Object.assign(item, data);
-    if (item.type === 'text') item.media.textContent = item.path;
+    if (item.type === 'text') {
+      item.media.textContent = item.path;
+      item.media.style.color = item.textColor || '';
+    }
     if (item.type === 'drawing') paintDrawing(item);
     if (isVideo(item)) {
       applyVideoSize(item, item.videoWidth, item.videoHeight);
@@ -178,11 +208,13 @@ function restoreHistory(from, to) {
 }
 
 function setSelection(next) {
+  const previous = selected;
   const former = selected.size === 1 ? selected.values().next().value : null;
   selected = new Set(next);
   const single = selected.size === 1 ? selected.values().next().value : null;
+  element('text-color').value = single?.textColor || textColor || '#f2f3eb';
   if (orbitItem && orbitItem !== single) setModelOrbit(null);
-  for (const item of items) {
+  for (const item of new Set([...previous, ...selected])) {
     item.node.classList.toggle('selected', selected.has(item));
     item.node.classList.toggle('single', selected.size === 1 && selected.has(item));
   }
@@ -208,6 +240,7 @@ function setTool(next) {
   for (const option of element('ink-menu').querySelectorAll('[role="group"]:first-child button')) {
     option.setAttribute('aria-checked', String(option.dataset.action === inkTool));
   }
+  refreshInkColor();
   for (const option of element('shape-menu').querySelectorAll('[data-shape]')) {
     option.setAttribute('aria-checked', String(option.dataset.shape === shape));
   }
@@ -238,7 +271,7 @@ function toggleShelfMenu(button) {
   button.setAttribute('aria-expanded', 'true');
   menu.hidden = false;
   shelf.toggleAttribute('data-menu-below', shelf.offsetTop < menu.offsetHeight + 16);
-  (menu.querySelector('[aria-checked="true"]') || menu.querySelector('button'))?.focus();
+  (menu.querySelector('[aria-checked="true"]') || menu.querySelector('button, input'))?.focus();
 }
 
 function placeShelf(position) {
@@ -325,7 +358,7 @@ shelfTools.addEventListener('keydown', event => {
     return;
   }
   const menu = event.target.closest('.tool-menu');
-  const buttons = menu ? [...menu.querySelectorAll('button')] : shelfButtons();
+  const buttons = menu ? [...menu.querySelectorAll('button, input')] : shelfButtons();
   const current = buttons.indexOf(event.target);
   if (current < 0) return;
   const offset = menu ? { ArrowUp: -1, ArrowDown: 1 } : { ArrowLeft: -1, ArrowRight: 1 };
@@ -629,10 +662,60 @@ function usesVideoCanvas(item) {
 }
 
 function controlVideoCanvas(item, type, value) {
+  if (!item.canvasPlayerId) return;
   (api.controlVideoCanvas ?? api.controlTikTokCanvas)(item.canvasPlayerId, type, value).catch(() => {});
 }
 
 const webVideoItems = new Map();
+const idleVideoQueue = new Set();
+const idleVideoSlots = new Set();
+const parkedVideoPlayers = new Map();
+let closingIdlePreviews = 0;
+let previewScheduler;
+
+function scheduleIdlePreviews() {
+  if (previewScheduler || !idleVideoQueue.size || idleVideoSlots.size + closingIdlePreviews >= 2) return;
+  previewScheduler = requestAnimationFrame(() => {
+    previewScheduler = null;
+    while (idleVideoQueue.size && idleVideoSlots.size + closingIdlePreviews < 2) {
+      const item = idleVideoQueue.values().next().value;
+      idleVideoQueue.delete(item);
+      if (!item.node.isConnected || !item.videoVisible || document.hidden || item.videoHasFrame || item.videoFailed || item.videoPreviewDeferred) continue;
+      idleVideoSlots.add(item);
+      setWebVideoVisibility(item, true, false, false);
+    }
+  });
+}
+
+function releaseIdleSlot(item) {
+  if (idleVideoSlots.delete(item)) scheduleIdlePreviews();
+}
+
+function unparkVideoPlayer(item) {
+  clearTimeout(parkedVideoPlayers.get(item));
+  parkedVideoPlayers.delete(item);
+}
+
+function closeVideoPlayer(item) {
+  unparkVideoPlayer(item);
+  const id = item.canvasPlayerId;
+  item.canvasPlayerId = null;
+  item.videoReady = false;
+  if (!id) {
+    releaseIdleSlot(item);
+    return;
+  }
+  webVideoItems.delete(id);
+  const idle = idleVideoSlots.delete(item);
+  if (idle) closingIdlePreviews++;
+  (api.closeVideoCanvas ?? api.closeTikTokCanvas)(id).catch(() => {}).finally(() => {
+    if (idle) {
+      closingIdlePreviews--;
+      scheduleIdlePreviews();
+    }
+  });
+}
+
 const videoObserver = new IntersectionObserver(entries => {
   for (const entry of entries) {
     const item = entry.target.reference;
@@ -647,7 +730,6 @@ function setWebVideoVisibility(item, visible, active, playing) {
   if (wasVisible === visible && active === item.videoCanvasActive) return;
   item.videoCanvasVisible = visible;
   item.videoCanvasActive = active;
-  const id = item.canvasPlayerId;
   clearTimeout(item.videoLoadTimeout);
   if (visible && !item.videoHasFrame) {
     item.node.querySelector('.video-loading').textContent = 'Loading video…';
@@ -661,8 +743,14 @@ function setWebVideoVisibility(item, visible, active, playing) {
       }
     }, active ? 35000 : 9000);
   }
-  if (wasVisible === visible) return;
   if (visible) {
+    unparkVideoPlayer(item);
+    if (wasVisible) return;
+    if (!item.canvasPlayerId) {
+      item.canvasPlayerId = ++nextVideoID;
+      webVideoItems.set(item.canvasPlayerId, item);
+    }
+    const id = item.canvasPlayerId;
     (api.startVideoCanvas ?? api.startTikTokCanvas)(id, item.path, playing, item.time, item.muted)
       .then(() => {
         if (webVideoItems.get(id) !== item || !item.videoCanvasVisible) return;
@@ -672,8 +760,14 @@ function setWebVideoVisibility(item, visible, active, playing) {
       }).catch(error => {
         if (webVideoItems.get(id) === item) failVideoCanvas(item, error.message || String(error));
       });
-  } else {
-    (api.hideVideoCanvas ?? api.hideTikTokCanvas)(id).catch(() => {});
+  } else if (wasVisible) {
+    if (idleVideoSlots.has(item) || document.hidden) {
+      closeVideoPlayer(item);
+    } else {
+      (api.hideVideoCanvas ?? api.hideTikTokCanvas)(item.canvasPlayerId).catch(() => {});
+      parkedVideoPlayers.set(item, setTimeout(() => closeVideoPlayer(item), 1000));
+      if (parkedVideoPlayers.size > 2) closeVideoPlayer(parkedVideoPlayers.keys().next().value);
+    }
   }
 }
 
@@ -690,8 +784,8 @@ function removeReference(item) {
   }
   if (usesVideoCanvas(item)) {
     clearTimeout(item.videoLoadTimeout);
-    webVideoItems.delete(item.canvasPlayerId);
-    (api.closeVideoCanvas ?? api.closeTikTokCanvas)(item.canvasPlayerId).catch(() => {});
+    idleVideoQueue.delete(item);
+    closeVideoPlayer(item);
   }
   item.node.remove();
 }
@@ -700,7 +794,7 @@ function failVideoCanvas(item, message) {
   clearTimeout(item.videoLoadTimeout);
   item.videoFailed = true;
   item.playing = false;
-  (api.closeVideoCanvas ?? api.closeTikTokCanvas)(item.canvasPlayerId).catch(() => {});
+  closeVideoPlayer(item);
   showMediaError(item, message);
   if (loopItem === item) closeLoop();
 }
@@ -776,7 +870,7 @@ function addItem(data, position, id = ++nextID) {
     ...data,
     id,
     width: data.width || (data.type === 'text' ? 240 : data.type === 'tiktok' ? 216 : 320),
-    height: data.height || ({ text: 126, tiktok: 384, audio: 116, file: 126, model: 220 }[data.type] || 180),
+    height: data.height || ({ text: 126, tiktok: 384, audio: 116, file: 126, model: 220, website: 202 }[data.type] || 180),
     loopPairs: structuredClone(data.loopPairs || [[0, 100]]),
     activeLoopPair: data.activeLoopPair || 0,
     loopEnabled: data.loopEnabled !== false,
@@ -804,7 +898,7 @@ function addItem(data, position, id = ++nextID) {
   node.setAttribute('aria-label', item.name || 'Drawing');
   node.reference = item;
   item.node = node;
-  const tags = { image: 'img', video: 'video', text: 'div', drawing: 'canvas', youtube: 'iframe', audio: 'section', file: 'section', model: 'canvas' };
+  const tags = { image: 'img', video: 'video', text: 'div', drawing: 'canvas', youtube: 'iframe', audio: 'section', file: 'section', model: 'canvas', website: 'section' };
   const media = document.createElement(usesVideoCanvas(item) ? 'canvas' : tags[item.type]);
   item.media = media;
   node.append(media);
@@ -821,6 +915,7 @@ function addItem(data, position, id = ++nextID) {
   if (item.type === 'text') {
     media.className = 'note-body';
     media.textContent = item.path;
+    media.style.color = item.textColor || '';
   } else if (item.type === 'drawing') {
     if (item.shape === undefined) item.shape = legacyShape(item.points);
     paintDrawing(item);
@@ -828,11 +923,12 @@ function addItem(data, position, id = ++nextID) {
     mountAudio(item);
   } else if (item.type === 'file') {
     mountFileCard(item);
+  } else if (item.type === 'website') {
+    mountWebsite(item);
   } else if (item.type === 'model') {
     mountModelCard(item);
   } else if (usesVideoCanvas(item)) {
     media.className = 'web-video-canvas';
-    item.canvasPlayerId = ++nextVideoID;
     item.decodingFrame = false;
     item.videoCanvasVisible = false;
     item.videoCanvasActive = false;
@@ -843,9 +939,8 @@ function addItem(data, position, id = ++nextID) {
     const loading = document.createElement('div');
     loading.className = 'video-loading';
     loading.setAttribute('role', 'status');
-    loading.textContent = 'Loading video…';
+    loading.textContent = 'Hover to preview';
     node.append(loading);
-    webVideoItems.set(item.canvasPlayerId, item);
   } else if (item.type === 'youtube') {
     media.title = item.name;
     media.sandbox = 'allow-scripts allow-same-origin allow-presentation';
@@ -857,6 +952,9 @@ function addItem(data, position, id = ++nextID) {
     if (item.type === 'image') {
       media.alt = item.name;
       media.draggable = false;
+      media.decoding = 'async';
+      if (api.webVideoCanvas && !/^https?:/i.test(item.path)) media.crossOrigin = 'anonymous';
+      if (!item.autoSize) media.loading = 'lazy';
       media.addEventListener('load', () => {
         if (item.autoSize) initialMediaSize(item, media.naturalWidth, media.naturalHeight);
         else renderItem(item);
@@ -882,13 +980,20 @@ function addItem(data, position, id = ++nextID) {
         if (loopItem === item) refreshPlayhead();
       });
       media.addEventListener('ended', () => setPlayback(item, false));
+      let frameCallback;
       if (media.requestVideoFrameCallback) {
         const watch = (_, frame) => {
           enforceVideoRange(item, frame.mediaTime);
-          if (items.includes(item)) media.requestVideoFrameCallback(watch);
+          if (item.node.isConnected) frameCallback = media.requestVideoFrameCallback(watch);
         };
-        media.requestVideoFrameCallback(watch);
+        frameCallback = media.requestVideoFrameCallback(watch);
       }
+      item.disposeMedia = () => {
+        if (frameCallback !== undefined) media.cancelVideoFrameCallback(frameCallback);
+        media.pause();
+        media.removeAttribute('src');
+        media.load();
+      };
     }
     media.src = item.src;
   }
@@ -911,11 +1016,45 @@ function addItem(data, position, id = ++nextID) {
 }
 function referenceSnapshot(item) {
   const { type, path, x, y, width, height, points, stroke, lineWidth, opacity, shape, fill, outline,
-    loopPairs, activeLoopPair, loopEnabled, videoNotes } = item;
+    loopPairs, activeLoopPair, loopEnabled, videoNotes, textColor } = item;
   return { type, path, x, y, width, height, points, stroke, lineWidth, opacity, shape, fill, outline,
-    loopPairs, activeLoopPair, loopEnabled, videoNotes };
+    loopPairs, activeLoopPair, loopEnabled, videoNotes, textColor,
+    ...(type === 'website' && { name: item.name, thumbnail: item.thumbnail }) };
 }
 
+function mountWebsite(item) {
+  const domain = new URL(item.path).hostname;
+  item.media.className = 'ui-card mixed-card website-card';
+  const preview = document.createElement('div');
+  preview.className = 'website-preview';
+  const icon = document.createElement('i');
+  setIcon(icon, 'website');
+  preview.append(icon);
+  if (item.thumbnail) {
+    const thumbnail = document.createElement('img');
+    thumbnail.alt = '';
+    thumbnail.loading = 'lazy';
+    thumbnail.hidden = true;
+    thumbnail.decoding = 'async';
+    thumbnail.referrerPolicy = 'no-referrer';
+    thumbnail.addEventListener('load', () => {
+      thumbnail.hidden = false;
+      preview.replaceChildren(thumbnail);
+    }, { once: true });
+    preview.append(thumbnail);
+    thumbnail.src = item.thumbnail;
+    thumbnail.addEventListener('error', () => thumbnail.remove(), { once: true });
+  }
+  const title = document.createElement('strong');
+  title.textContent = title.title = item.name;
+  const host = document.createElement('small');
+  host.textContent = host.title = domain;
+  const button = document.createElement('button');
+  button.className = 'ui-btn ui-btn--sm ui-btn--outline';
+  button.textContent = 'Open website';
+  button.addEventListener('click', () => api.openWebsite(item.path).catch(error => toast(String(error))));
+  item.media.append(preview, title, host, button);
+}
 function fileOpenButton(item) {
   const button = document.createElement('button');
   button.className = 'ui-btn ui-btn--sm ui-btn--outline button outline';
@@ -1228,7 +1367,7 @@ function startDrawing(point) {
   const ratio = window.devicePixelRatio;
   const marker = tool === 'marker';
   const opacity = marker ? 0.38 : 1;
-  const style = tool === 'shape' ? { ...shapeStyle, shape } : { stroke: ink, width: (marker ? 16 : 3) / view.scale, shape: null };
+  const style = tool === 'shape' ? { ...shapeStyle, shape } : { stroke: inkColors[tool], width: (marker ? 16 : 3) / view.scale, shape: null };
   inkPreview.width = Math.max(1, Math.round(board.clientWidth * ratio));
   inkPreview.height = Math.max(1, Math.round(board.clientHeight * ratio));
   inkPreview.style.opacity = opacity;
@@ -1491,7 +1630,7 @@ board.addEventListener('contextmenu', event => {
   event.preventDefault();
   api.menu('item', {
     x: event.clientX, y: event.clientY, selected: selected.size > 0,
-    video: isVideo(single), note: single?.type === 'text',
+    video: isVideo(single), note: single?.type === 'text', image: single?.type === 'image', compress: canCompress(single),
   });
 });
 const isVideo = item => ['video', 'youtube', 'tiktok', 'webvideo'].includes(item?.type);
@@ -1934,7 +2073,15 @@ function syncVideoPlayback(item) {
   const active = visible && (item.videoHovered || (selected.size === 1 && selected.has(item)));
   const playing = active && !item.videoPaused;
   if (usesVideoCanvas(item)) {
-    setWebVideoVisibility(item, visible && (active || (!item.videoHasFrame && !item.videoPreviewDeferred)), active, playing);
+    const wantsIdle = visible && !active && !item.videoHasFrame && !item.videoPreviewDeferred;
+    if (!wantsIdle) idleVideoQueue.delete(item);
+    if (active) releaseIdleSlot(item);
+    const showIdle = wantsIdle && idleVideoSlots.has(item);
+    setWebVideoVisibility(item, active || showIdle, active, playing);
+    if (wantsIdle && !showIdle) {
+      idleVideoQueue.add(item);
+      scheduleIdlePreviews();
+    }
   }
   if (item.playing === playing) return;
   item.playing = playing;
@@ -1958,14 +2105,234 @@ function syncVideoPlayback(item) {
   if (loopItem === item) refreshPlay();
 }
 
+let linkRequest = 0;
 function showLinkEditor() {
-  element('editor-title').textContent = 'Add a media link';
+  linkRequest++;
+  element('editor-title').textContent = 'Add a link';
   element('editor-submit').textContent = 'Add to board';
+  element('editor-submit').disabled = false;
   element('link-value').value = '';
+  element('link-kind').value = '';
+  element('link-kind').closest('label').hidden = !api.openWebsite;
   element('editor-error').hidden = true;
   dialog.showModal();
   element('link-value').focus();
 }
+
+async function palettePixels(item) {
+  await item.media.decode();
+  const canvas = document.createElement('canvas');
+  const scale = Math.min(1, 96 / Math.max(item.media.naturalWidth, item.media.naturalHeight));
+  canvas.width = Math.max(1, Math.round(item.media.naturalWidth * scale));
+  canvas.height = Math.max(1, Math.round(item.media.naturalHeight * scale));
+  const context = canvas.getContext('2d', { willReadFrequently: true });
+  const sample = source => {
+    context.drawImage(source, 0, 0, canvas.width, canvas.height);
+    return context.getImageData(0, 0, canvas.width, canvas.height).data;
+  };
+  if (!/^https?:\/\//i.test(item.path)) return sample(item.media);
+  const image = new Image();
+  image.crossOrigin = 'anonymous';
+  image.src = item.src;
+  try {
+    await image.decode();
+    return sample(image);
+  } catch {
+    throw new Error('This image host restricts color sampling. Add the image file to extract its palette.');
+  }
+}
+
+function paletteColors(pixels) {
+  const bins = new Map();
+  for (let offset = 0; offset < pixels.length; offset += 4) {
+    if (pixels[offset + 3] < 96) continue;
+    const [r, g, b] = pixels.subarray(offset, offset + 3);
+    const key = (r >> 4) * 256 + (g >> 4) * 16 + (b >> 4);
+    if (!bins.has(key)) bins.set(key, [0, 0, 0, 0]);
+    const group = bins.get(key);
+    group[0] += r;
+    group[1] += g;
+    group[2] += b;
+    group[3]++;
+  }
+  const colors = [];
+  for (const [r, g, b, count] of [...bins.values()].sort((a, b) => b[3] - a[3])) {
+    const color = [r, g, b].map(channel => Math.round(channel / count));
+    if (colors.some(existing => existing.reduce((distance, channel, index) =>
+      distance + (channel - color[index]) ** 2, 0) < 36 ** 2)) continue;
+    colors.push(color);
+    if (colors.length === 6) break;
+  }
+  return colors.map(channels => '#' + channels.map(channel => channel.toString(16).padStart(2, '0')).join(''));
+}
+
+let paletteRequest = 0;
+async function showPalette(item) {
+  const token = ++paletteRequest;
+  const modal = element('palette-dialog');
+  const swatches = element('palette-swatches');
+  const status = element('palette-status');
+  swatches.replaceChildren();
+  status.textContent = 'Sampling image…';
+  status.hidden = false;
+  modal.showModal();
+  try {
+    const colors = paletteColors(await palettePixels(item));
+    if (token !== paletteRequest || !modal.open) return;
+    if (!colors.length) throw new Error('The image has no visible colors.');
+    status.hidden = true;
+    for (const color of colors) {
+      const button = document.createElement('button');
+      button.className = 'ui-btn ui-btn--outline palette-swatch';
+      button.value = color;
+      button.style.setProperty('--swatch', color);
+      const sample = document.createElement('span');
+      const hex = document.createElement('code');
+      hex.textContent = color.toUpperCase();
+      button.append(sample, hex);
+      swatches.append(button);
+    }
+  } catch (error) {
+    if (token === paletteRequest) status.textContent = error.message;
+  }
+}
+
+element('palette-swatches').addEventListener('click', async event => {
+  const color = event.target.closest('button')?.value;
+  if (!color) return;
+  const target = element('palette-target');
+  const status = element('palette-status');
+  try {
+    switch (target.value) {
+      case 'copy': await navigator.clipboard.writeText(color.toUpperCase()); break;
+      case 'pen': case 'marker': inkColors[target.value] = color; setTool(target.value); break;
+      case 'fill': case 'stroke':
+        shapeStyle = { ...shapeStyle, [target.value]: color, ...(target.value === 'stroke' && { outline: true }) };
+        setTool('shape');
+        break;
+      case 'text': applyTextColor(color); break;
+    }
+    status.textContent = target.value === 'copy' ? 'Copied ' + color.toUpperCase() :
+      color.toUpperCase() + ' applied to ' + target.selectedOptions[0].text.toLowerCase() + '.';
+  } catch {
+    status.textContent = 'The clipboard is unavailable. Color: ' + color.toUpperCase();
+  }
+  status.hidden = false;
+});
+
+function canCompress(item) {
+  return Boolean(api.beginCompression && item?.type === 'video' && item.size && !/^https?:/i.test(item.path));
+}
+
+function fileSize(bytes) {
+  return bytes >= 1024 ** 2 ? (bytes / 1024 ** 2).toFixed(1) + ' MB' : Math.max(1, Math.round(bytes / 1024)) + ' KB';
+}
+
+const compressionDialog = element('compression-dialog');
+let compressionItem;
+let cancelCompression;
+
+function showCompression(item) {
+  compressionItem = item;
+  element('compression-source').textContent = item.name + ' · ' + fileSize(item.size);
+  element('compression-status').hidden = true;
+  element('compression-progress').hidden = true;
+  compressionDialog.showModal();
+}
+
+async function compressVideo(item, profile, onProgress, signal) {
+  const worker = new Worker('video-compression.js', { type: 'module' });
+  let transfer;
+  let pending = Promise.resolve();
+  let stopped = false;
+  try {
+    return await new Promise((resolve, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+      worker.onerror = event => reject(new Error(event.message || 'The video encoder could not start.'));
+      worker.onmessage = ({ data }) => {
+        if (stopped) return;
+        if (data.type === 'progress') onProgress(data.percent);
+        else if (data.type === 'error') reject(new Error(data.error));
+        else if (data.type === 'done') resolve(api.finishCompression(transfer));
+        else {
+          pending = pending.then(async () => {
+            if (stopped) return;
+            if (data.type === 'begin') {
+              const name = item.name.replace(/\.[^.]+$/, '') + ' (compressed).' + data.extension;
+              transfer = await api.beginCompression(name, item.path);
+            } else if (data.type === 'write') {
+              await api.writeMediaChunk(transfer, data.position, data.data);
+            }
+            if (!stopped) worker.postMessage({ type: 'reply' });
+          }).catch(reject);
+        }
+      };
+      worker.postMessage({ src: item.src, profile });
+    });
+  } finally {
+    stopped = true;
+    worker.terminate();
+    await pending;
+    if (transfer) await api.cancelCompression(transfer).catch(() => {});
+  }
+}
+
+function replaceVideo(item, data) {
+  const before = historyState();
+  const index = items.indexOf(item);
+  removeReference(item);
+  items.splice(index, 1);
+  const replacement = addItem({ ...itemState(item), ...data, autoSize: false, centerOnLoad: false }, undefined, item.id);
+  items.pop();
+  items.splice(index, 0, replacement);
+  items.forEach((entry, position) => { entry.node.style.zIndex = position; });
+  setSelection([replacement]);
+  changed(before);
+}
+
+element('compression-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  if (cancelCompression || !compressionItem) return;
+  const source = compressionItem;
+  const progress = element('compression-progress');
+  const status = element('compression-status');
+  const start = element('compression-start');
+  const profile = element('compression-profile');
+  const controller = new AbortController();
+  cancelCompression = () => controller.abort();
+  start.disabled = profile.disabled = true;
+  progress.value = 0;
+  progress.hidden = status.hidden = false;
+  status.textContent = 'Preparing video…';
+  const wasPlaying = source.playing;
+  setPlayback(source, false);
+  try {
+    const result = await compressVideo(source, profile.value, percent => {
+      progress.value = percent;
+      status.textContent = 'Compressing · ' + percent + '%';
+    }, controller.signal);
+    if (controller.signal.aborted || !items.includes(source)) return;
+    if (!result) {
+      status.textContent = 'This profile did not make the video smaller. The original stays on the board.';
+      return;
+    }
+    replaceVideo(source, result);
+    compressionDialog.close();
+    toast('Video compressed · saved ' + fileSize(source.size - result.size));
+  } catch (error) {
+    if (!controller.signal.aborted) status.textContent = error.message || String(error);
+  } finally {
+    cancelCompression = null;
+    progress.hidden = true;
+    start.disabled = profile.disabled = false;
+    if (wasPlaying && items.includes(source)) setPlayback(source, true);
+  }
+});
+compressionDialog.addEventListener('close', () => {
+  if (compressionDialog.open) return;
+  cancelCompression?.();
+  compressionItem = null;
+});
 
 function showShapeStyle(item = null) {
   styledShape = item;
@@ -2063,7 +2430,7 @@ function editNote(item, position) {
   const isNew = !item;
   if (isNew) {
     const width = 235 / view.scale;
-    item = addItem({ type: 'text', path: '', name: 'Note', x: position.x, y: position.y, width, height: width * 0.28 });
+    item = addItem({ type: 'text', path: '', name: 'Note', textColor, x: position.x, y: position.y, width, height: width * 0.28 });
   }
   setSelection([item]);
   editingNote = { item, before, isNew, height: item.height };
@@ -2126,20 +2493,23 @@ function finishNote(cancel = false) {
 
 element('editor-form').addEventListener('submit', async event => {
   event.preventDefault();
+  const token = ++linkRequest;
   const submit = element('editor-submit');
   submit.disabled = true;
+  element('editor-error').hidden = true;
   try {
-    const media = await api.resolveLink(element('link-value').value);
-    if (!media) throw new Error('Paste a public HTTPS video page or a direct media URL.');
-    if (!dialog.open) return;
+    const media = await api.resolveLink(element('link-value').value, element('link-kind').value || undefined);
+    if (!media) throw new Error('Enter a valid website or media URL.');
+    if (!dialog.open || token !== linkRequest) return;
     addGroup([media]);
     dialog.close();
   } catch (error) {
+    if (!dialog.open || token !== linkRequest) return;
     const message = element('editor-error');
     message.textContent = error.message || String(error);
     message.hidden = false;
   } finally {
-    submit.disabled = false;
+    if (token === linkRequest) submit.disabled = false;
   }
 });
 
@@ -2161,6 +2531,8 @@ async function run(action, value) {
       case 'media': addGroup(await api.selectMedia()); break;
       case 'drop': {
         const files = value.files;
+        const links = value.links || [];
+        let skipped = 0;
         if (files.length) {
           const result = await api.dropFiles(files);
           if (result.board && !await open(result.board)) break;
@@ -2169,14 +2541,15 @@ async function run(action, value) {
             if (result.skipped) toast(result.skipped + ' unsupported file(s).');
             break;
           }
-          if (result.skipped) toast(result.skipped + ' unsupported file(s).');
+          skipped = result.skipped;
         }
-        if (value.link) {
-          const media = await api.resolveLink(value.link.url, value.link.type);
-          if (media) addGroup([media], value.point);
-          else toast('Drag a public video link or a direct media URL.');
-        } else if (!files.length) {
-          toast('Drag a media file or a public video link.');
+        if (links.length) {
+          const resolved = await Promise.allSettled(links.map(({ url, type }) => api.resolveLink(url, type)));
+          const media = resolved.flatMap(result => result.status === 'fulfilled' && result.value ? [result.value] : []);
+          addGroup(media, value.point);
+          if (media.length !== links.length) toast('Some links could not be added.');
+        } else {
+          toast(skipped ? skipped + ' unsupported file(s).' : 'Drag a media file, a direct media URL, or a website link.');
         }
         break;
       }
@@ -2202,6 +2575,8 @@ async function run(action, value) {
       case 'shape': shape = value; setTool('shape'); break;
       case 'shape-defaults': showShapeStyle(); break;
       case 'shape-edit': if (single?.shape) showShapeStyle(single); break;
+      case 'palette': if (single?.type === 'image') await showPalette(single); break;
+      case 'compress': if (canCompress(single)) showCompression(single); break;
       case 'video-note-new': if (isVideo(single)) showVideoNoteEditor(single); break;
       case 'video-note-delete':
         if (editedVideoNote?.note) {
@@ -2212,10 +2587,7 @@ async function run(action, value) {
         break;
       case 'tool-menu': toggleShelfMenu(value); break;
       case 'color':
-        ink = value;
-        for (const button of document.querySelectorAll('[data-color]')) {
-          button.setAttribute('aria-checked', String(button.dataset.color === ink));
-        }
+        inkColors[inkTool === 'eraser' ? 'pen' : inkTool] = value;
         setTool(inkTool === 'eraser' ? 'pen' : inkTool);
         break;
       case 'fit': fit(); break;
@@ -2265,6 +2637,14 @@ async function run(action, value) {
 for (const button of document.querySelectorAll('[data-color]')) {
   button.style.setProperty('--swatch', button.dataset.color);
 }
+element('ink-color').addEventListener('change', event => {
+  run('color', event.target.value);
+  closeShelfMenu(true);
+});
+element('text-color').addEventListener('change', event => {
+  applyTextColor(event.target.value);
+  closeShelfMenu(true);
+});
 document.addEventListener('click', event => {
   const button = event.target.closest('button[data-action]');
   if (!button) return;
@@ -2331,31 +2711,48 @@ document.addEventListener('dragleave', () => {
   if (!dragDepth) element('drop-target').hidden = true;
 });
 
-function droppedLink(transfer) {
-  const uri = transfer.getData('text/uri-list').split(/\r?\n/).find(line => /^https?:\/\//i.test(line));
-  const text = transfer.getData('text/plain').trim();
-  const html = transfer.getData('text/html');
-  const download = /^video\/[^:]+:[^:]*:(https?:\/\/.+)$/i.exec(transfer.getData('DownloadURL'));
-  if (html) {
-    const tree = new DOMParser().parseFromString(html, 'text/html');
-    const link = [uri, text, tree.querySelector('a[href]')?.getAttribute('href')].find(value =>
-      /^https?:\/\/(?:(?:www\.|m\.)?(?:youtube\.com|youtu\.be|facebook\.com|instagram\.com|vimeo\.com|dailymotion\.com)|(?:www\.|m\.|vm\.|vt\.)?tiktok\.com|dai\.ly)\//i.test(value || ''));
-    if (link) return { url: link };
-    const video = tree.querySelector('video[src], video source[src]');
-    if (video) {
-      const src = video.getAttribute('src');
-      if (/^https?:\/\//i.test(src)) return { url: src, type: 'video' };
-      if (uri && src && !/^[a-z][a-z\d+.-]*:/i.test(src)) return { url: new URL(src, uri).href, type: 'video' };
+function droppedLinks(transfer) {
+  const urls = type => transfer.getData(type).split(/\r?\n/).map(line => line.trim()).filter(line => /^https?:\/\/\S+$/i.test(line));
+  const uri = urls('text/uri-list');
+  const moz = urls('text/x-moz-url-data').concat(urls('text/x-moz-url').slice(0, 1));
+  const text = urls('text/plain');
+  const download = /^(image|video|audio|model)\/[^:]+:[^:]*:(https?:\/\/\S+)$/i.exec(transfer.getData('DownloadURL'));
+  const fragment = document.createElement('template');
+  fragment.innerHTML = transfer.getData('text/html');
+  const href = fragment.content.querySelector('a[href]')?.getAttribute('href');
+  const links = [...new Set([...uri, ...moz, ...text, href].flatMap(link => {
+    try {
+      const url = new URL(link);
+      return ['http:', 'https:'].includes(url.protocol) ? [url.href] : [];
+    } catch {
+      return [];
     }
-    if (download) return { url: download[1], type: 'video' };
-    const href = tree.querySelector('a[href]')?.getAttribute('href');
-    const image = tree.querySelector('img[src]')?.getAttribute('src');
-    const url = [uri, href, text, image].find(value => /^https?:\/\//i.test(value || ''));
-    if (url) return { url, type: url === image ? 'image' : undefined };
+  }))];
+  const post = links.find(link => {
+    const { hostname, pathname } = new URL(link);
+    const host = hostname.replace(/^(www|m)\./, '');
+    return (host === 'youtu.be' || host === 'dai.ly') && pathname.length > 1 ||
+      host === 'youtube.com' && /^\/(watch|shorts|live|embed)\b/.test(pathname) ||
+      /^(?:(?:vm|vt)\.)?tiktok\.com$/.test(host) && /\/(?:video\/|t\/|[\w-]+\/$)/.test(pathname) ||
+      host === 'vimeo.com' && /\/\d{6,}/.test(pathname) ||
+      host === 'dailymotion.com' && pathname.includes('/video/') ||
+      host === 'facebook.com' && /\/(reel|watch|videos)\b/.test(pathname) ||
+      host === 'instagram.com' && pathname.startsWith('/reel/');
+  });
+  if (post) return [{ url: post, type: 'webvideo' }];
+  for (const type of ['video', 'audio', 'image']) {
+    const selector = type === 'image' ? 'img[src]' : type + '[src], ' + type + ' source[src]';
+    const source = fragment.content.querySelector(selector)?.getAttribute('src');
+    if (!source) continue;
+    try {
+      const url = new URL(source, links[0]);
+      if (['http:', 'https:'].includes(url.protocol)) return [{ url: url.href, type }];
+    } catch {
+      // An unresolvable relative URL cannot be imported by itself.
+    }
   }
-  if (download) return { url: download[1], type: 'video' };
-  const url = uri || (/^https?:\/\//i.test(text) ? text : null);
-  return url ? { url } : null;
+  if (download) return [{ url: download[2], type: download[1].toLowerCase() }];
+  return links.slice(0, 20).map(url => ({ url }));
 }
 
 document.addEventListener('drop', event => {
@@ -2365,7 +2762,7 @@ document.addEventListener('drop', event => {
   run('drop', {
     point: screenPoint(event),
     files: Array.from(event.dataTransfer.files),
-    link: droppedLink(event.dataTransfer),
+    links: droppedLinks(event.dataTransfer),
   });
 });
 

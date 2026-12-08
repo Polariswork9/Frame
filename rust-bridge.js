@@ -19,6 +19,43 @@
   };
   let frameCallback;
   const channels = new Map();
+  const pendingDrops = new Map();
+  const dropListener = event.listen('frame-drop-paths', ({ payload }) => {
+    pendingDrops.get(payload.id)?.(payload.paths);
+  });
+  function dropPaths(files) {
+    const webview = window.chrome?.webview;
+    if (!webview?.postMessageWithAdditionalObjects) return Promise.resolve([]);
+    return new Promise(resolve => {
+      const id = crypto.randomUUID();
+      const finish = paths => {
+        clearTimeout(timeout);
+        pendingDrops.delete(id);
+        resolve(paths);
+      };
+      const timeout = setTimeout(() => finish([]), 1200);
+      pendingDrops.set(id, finish);
+      dropListener.then(() => webview.postMessageWithAdditionalObjects('frame-drop:' + id, files))
+        .catch(() => finish([]));
+    });
+  }
+  const writeMediaChunk = (id, position, data) => core.invoke('write_media_chunk', data, {
+    headers: { 'x-frame-transfer': id, 'x-frame-position': String(position) },
+  });
+  async function importDrop(file) {
+    const id = await request('transfer-begin', { name: file.name, size: file.size });
+    try {
+      const chunkSize = 1024 * 1024;
+      for (let position = 0; position < file.size; position += chunkSize) {
+        const data = await file.slice(position, position + chunkSize).arrayBuffer();
+        await writeMediaChunk(id, position, data);
+      }
+      return await call('transfer-finish', { id });
+    } catch (error) {
+      await request('transfer-cancel', { id }).catch(() => {});
+      throw error;
+    }
+  }
   window.frame = {
     webVideoCanvas: true,
     getWindowState: () => request('window-state'),
@@ -32,8 +69,29 @@
     openBoard: path => call('open-board', { path }),
     saveBoard: (path, scene, saveAs) => request('save-board', { path, scene, saveAs }),
     selectMedia: () => call('select-media'),
-    dropFiles: files => call('drop-files', { paths: files.filter(file => typeof file === 'string') }),
+    dropFiles: async files => {
+      const paths = typeof files[0] === 'string' ? files : await dropPaths(files);
+      const result = await call('drop-files', { paths: paths.filter(Boolean) });
+      if (typeof files[0] !== 'string') {
+        for (const [index, file] of files.entries()) {
+          if (paths[index]) continue;
+          try {
+            const item = await importDrop(file);
+            if (item) result.items.push(item);
+            else result.skipped++;
+          } catch {
+            result.skipped++;
+          }
+        }
+      }
+      return result;
+    },
     resolveLink: (link, hint) => call('resolve-link', { link, hint }),
+    openWebsite: link => request('open-website', { link }),
+    beginCompression: (name, source) => request('transfer-begin', { name, source }),
+    writeMediaChunk,
+    finishCompression: id => call('transfer-finish', { id }),
+    cancelCompression: id => request('transfer-cancel', { id }),
     openLocalFile: path => request('open-file', { path }),
     localAsset: path => core.convertFileSrc(path),
     copy: elements => request('copy', { elements }),
@@ -41,7 +99,6 @@
     menu: (kind, options) => request('menu', { kind, options }),
     onWindowState: callback => event.listen('frame-window-state', ({ payload }) => callback(payload)),
     onCommand: callback => event.listen('frame-command', ({ payload }) => callback(payload.command, payload.value)),
-    onFilesDropped: callback => event.listen('frame-files-dropped', ({ payload }) => callback(payload)),
     startVideoCanvas: (id, link, playing, time, muted) => {
       if (channels.has(id)) return channels.get(id).then(() => request('web-video-control', { id, type: 'show' }));
       const frames = new core.Channel();

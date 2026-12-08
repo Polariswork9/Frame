@@ -33,6 +33,13 @@ if (launcher) {
   child.unref();
 } else {
   const zip = path.join(target, 'Frame-win32-x64-' + framePackage.version + '.zip');
-  await writeFile(zip, zipSync({ "Frame.exe": await readFile(exe) }, { level: 6 }));
+  const license = await readFile(path.join(root, 'node_modules', 'mediabunny', 'LICENSE'));
+  const { version } = JSON.parse(await readFile(path.join(root, 'node_modules', 'mediabunny', 'package.json'), 'utf8'));
+  const notice = new TextEncoder().encode(`Frame includes Mediabunny ${version} under the Mozilla Public License 2.0.\r\nSource: https://www.npmjs.com/package/mediabunny/v/${version}\r\n`);
+  await writeFile(zip, zipSync({
+    'Frame.exe': await readFile(exe),
+    'licenses/MEDIABUNNY-LICENSE.txt': license,
+    'licenses/THIRD-PARTY.txt': notice,
+  }, { level: 6 }));
   console.log(zip);
 }

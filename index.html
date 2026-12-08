@@ -96,6 +96,7 @@
               <button type="button" class="ui-menu-item" role="menuitemradio" data-action="color" data-color="#d8fa75" aria-checked="true">Lime</button>
               <button type="button" class="ui-menu-item" role="menuitemradio" data-action="color" data-color="#f2f3eb" aria-checked="false">White</button>
               <button type="button" class="ui-menu-item" role="menuitemradio" data-action="color" data-color="#f6a388" aria-checked="false">Coral</button>
+              <label class="tool-color-row">Custom color <input class="ui-input" type="color" id="ink-color" value="#d8fa75"></label>
             </div>
           </div>
         </div>
@@ -110,7 +111,13 @@
             <button type="button" class="ui-menu-item" role="menuitem" data-action="shape-defaults"><i data-icon="shape-style"></i><span>Shape style…</span></button>
           </div>
         </div>
-        <button type="button" class="ui-btn ui-btn--ghost tool" data-action="note" aria-pressed="false" title="Text note (T)"><i data-icon="note"></i><span>Text</span></button>
+        <div class="tool-split">
+          <button type="button" class="ui-btn ui-btn--ghost tool" data-action="note" aria-pressed="false" title="Text note (T)"><i data-icon="note"></i><span>Text</span></button>
+          <button type="button" class="ui-btn ui-btn--icon ui-btn--ghost split-toggle" data-action="tool-menu" aria-label="Choose text color" aria-expanded="false" aria-controls="text-menu"><i data-icon="chevron"></i></button>
+          <div id="text-menu" class="ui-popup tool-menu" hidden>
+            <label class="tool-color-row">Text color <input class="ui-input" type="color" id="text-color" value="#f2f3eb"></label>
+          </div>
+        </div>
       </div>
     </nav>
   </main>
@@ -120,6 +127,8 @@
       <button class="ui-btn ui-btn--sm ui-btn--ghost button status-loop" id="open-loop" data-action="trim" title="Edit video loop" hidden><i data-icon="repeat"></i> Loop</button>
       <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" id="add-video-note" data-action="video-note-new" title="Add video note" aria-label="Add video note" hidden><i data-icon="video-note"></i></button>
       <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" id="edit-shape-style" data-action="shape-edit" title="Edit shape style" aria-label="Edit shape style" hidden><i data-icon="shape-style"></i></button>
+      <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" id="extract-palette" data-action="palette" title="Extract color palette" aria-label="Extract color palette" hidden><i data-icon="palette"></i></button>
+      <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" id="compress-video" data-action="compress" title="Compress video" aria-label="Compress video" hidden><i data-icon="compress"></i></button>
       <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost icon-button" data-action="duplicate" title="Duplicate (Ctrl+D)" aria-label="Duplicate selection"><i data-icon="copy"></i></button>
       <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost icon-button" data-action="delete" title="Delete" aria-label="Delete selection"><i data-icon="trash"></i></button>
     </div>
@@ -135,9 +144,37 @@
   <dialog class="ui-dialog" id="editor">
     <form id="editor-form">
       <header><h2 id="editor-title"></h2><button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost icon-button" type="button" data-action="dialog-close" title="Close" aria-label="Close"><i data-icon="close"></i></button></header>
-      <label>Media URL<input class="ui-input" id="link-value" type="url" placeholder="https://…" autocomplete="off" spellcheck="false"></label>
+      <label>URL<input class="ui-input" id="link-value" type="url" placeholder="https://…" autocomplete="off" spellcheck="false" required></label>
+      <label>Add as <select class="ui-input" id="link-kind"><option value="">Auto detect</option><option value="webvideo">Video</option><option value="website">Website card</option></select></label>
       <p id="editor-error" role="alert" hidden></p>
       <div class="editor-actions"><button class="ui-btn ui-btn--sm ui-btn--outline button outline" type="button" data-action="dialog-close">Cancel</button><button class="ui-btn ui-btn--sm ui-btn--primary button primary" type="submit" id="editor-submit"></button></div>
+    </form>
+  </dialog>
+  <dialog class="ui-dialog" id="palette-dialog" aria-labelledby="palette-title">
+    <header><h2 id="palette-title">Image palette</h2><button type="button" class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" data-action="dialog-close" aria-label="Close"><i data-icon="close"></i></button></header>
+    <label>Use color for <select class="ui-input" id="palette-target">
+      <option value="copy">Copy hex code</option>
+      <option value="pen">Pen</option><option value="marker">Marker</option>
+      <option value="fill">Shape fill</option><option value="stroke">Shape outline</option>
+      <option value="text">Text</option>
+    </select></label>
+    <p id="palette-status" role="status" hidden></p>
+    <div id="palette-swatches"></div>
+  </dialog>
+  <dialog class="ui-dialog" id="compression-dialog" aria-labelledby="compression-title">
+    <form id="compression-form">
+      <header><h2 id="compression-title">Compress video</h2></header>
+      <p id="compression-source"></p>
+      <label>Resolution limit <select class="ui-input" id="compression-profile">
+        <option value="balanced">1080p · Balanced</option>
+        <option value="small">720p · Smaller file</option>
+      </select></label>
+      <progress id="compression-progress" aria-label="Compression progress" max="100" hidden></progress>
+      <p id="compression-status" role="status" hidden></p>
+      <div class="editor-actions">
+        <button type="button" class="ui-btn ui-btn--sm ui-btn--outline" id="compression-cancel" data-action="dialog-close">Cancel</button>
+        <button type="submit" class="ui-btn ui-btn--sm ui-btn--primary" id="compression-start">Compress</button>
+      </div>
     </form>
   </dialog>
   <dialog class="ui-dialog" id="help">

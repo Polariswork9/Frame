@@ -29,6 +29,8 @@ for (const dependency of ['nouislider/dist/nouislider.js', 'nouislider/dist/noui
   await cp(path.join('node_modules', dependency), target, { recursive: true });
 }
 await build({ entryPoints: ['multimedia.js'], bundle: true, format: 'esm', minify: true, outfile: path.join(destination, 'multimedia.js') });
+await build({ entryPoints: ['video-compression.js'], bundle: true, format: 'esm', minify: true, outfile: path.join(destination, 'video-compression.js') });
+await cp('node_modules/mediabunny/LICENSE', path.join(destination, 'MEDIABUNNY-LICENSE.txt'));
 const html = await readFile('index.html', 'utf8');
 await writeFile(path.join(destination, 'index.html'), html
   .replace(/img-src /, 'img-src asset: http://asset.localhost https://asset.localhost ')

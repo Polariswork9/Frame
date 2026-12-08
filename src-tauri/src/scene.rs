@@ -26,6 +26,8 @@ pub struct Media {
     pub video_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub size: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thumbnail: Option<String>,
 }
 
 impl Media {
@@ -37,13 +39,14 @@ impl Media {
             src: None,
             video_id: None,
             size: None,
+            thumbnail: None,
         }
     }
     pub fn local_path(&self) -> Option<&Path> {
         (self.src.is_none()
             && !matches!(
                 self.kind.as_str(),
-                "text" | "youtube" | "tiktok" | "webvideo" | "drawing"
+                "text" | "youtube" | "tiktok" | "webvideo" | "website" | "drawing"
             ))
         .then(|| Path::new(&self.path))
     }
@@ -228,6 +231,9 @@ pub fn describe(value: &str, hint: Option<&str>, directory: Option<&Path>) -> Op
         return Some(media);
     }
     if let Some(url) = web_url(input) {
+        if hint == Some("website") {
+            return Some(Media::new("website", url.as_str(), url.host_str()?));
+        }
         for (kind, name, id) in [
             ("youtube", "YouTube video", youtube_id(&url)),
             ("tiktok", "TikTok video", tiktok_id(&url)),
@@ -318,6 +324,27 @@ pub fn items(
             } else {
                 entry.clone()
             };
+            if kind == Some("website") {
+                if let Some(name) = entry["name"].as_str().filter(|name| !name.is_empty()) {
+                    result["name"] = json!(name.chars().take(200).collect::<String>());
+                }
+                if let Some(thumbnail) = entry["thumbnail"]
+                    .as_str()
+                    .and_then(web_url)
+                    .filter(public_video_url)
+                {
+                    result["thumbnail"] = json!(thumbnail.as_str());
+                }
+            }
+            if kind == Some("text") {
+                if let Some(color) = entry["textColor"].as_str().filter(|color| {
+                    color.len() == 7
+                        && color.starts_with('#')
+                        && color[1..].bytes().all(|ch| ch.is_ascii_hexdigit())
+                }) {
+                    result["textColor"] = json!(color);
+                }
+            }
             for dimension in ["x", "y", "width", "height"] {
                 if let Some(number) = entry
                     .get(dimension)

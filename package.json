@@ -1,7 +1,7 @@
 {
   "name": "frame",
   "productName": "Frame",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "A desktop reference board for images, GIFs and video.",
   "main": "main.js",
   "author": "Frame contributors",
@@ -24,6 +24,7 @@
     "electron-squirrel-startup": "^1.0.0",
     "electron-store": "^8.2.0",
     "lucide": "1.88.0",
+    "mediabunny": "1.66.5",
     "nouislider": "^15.8.1",
     "three": "0.187.0"
   },

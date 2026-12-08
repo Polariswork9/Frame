@@ -3,6 +3,7 @@
 mod board_bundle;
 mod model_assets;
 mod scene;
+mod transfers;
 mod web_video;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -32,6 +33,7 @@ struct Runtime {
     player_origin: String,
     profile: PathBuf,
     package_cache: PathBuf,
+    transfers: Mutex<HashMap<Uuid, transfers::Transfer>>,
     client: reqwest::Client,
 }
 
@@ -189,13 +191,18 @@ async fn open_board(app: &AppHandle, state: &Runtime, path: PathBuf) -> Result<V
     }}))
 }
 
-async fn save_board(state: &Runtime, mut value: Value) -> Result<Value, String> {
+async fn save_board(
+    window: &WebviewWindow,
+    state: &Runtime,
+    mut value: Value,
+) -> Result<Value, String> {
     let previous = PathBuf::from(input(&value, "path"));
     let mut path = previous.clone();
     if value["saveAs"].as_bool().unwrap_or(false)
         || scene::extension(&path.to_string_lossy()) != "frame"
     {
         let mut dialog = AsyncFileDialog::new()
+            .set_parent(window)
             .set_title("Save board")
             .add_filter("Frame board", &["frame"])
             .set_file_name(format!(
@@ -234,10 +241,18 @@ async fn resolve_link(
     let Some(mut url) = web_url(link.trim()) else {
         return Ok(None);
     };
-    if let Some(media) = describe(url.as_str(), hint, None) {
+    if hint == Some("webvideo") {
+        if let Some(media) =
+            describe(url.as_str(), None, None).filter(|media| media.kind == "video")
+        {
+            return Ok(Some(media));
+        }
+    }
+    if let Some(media) = describe(url.as_str(), hint, None).filter(|media| media.kind != "website")
+    {
         return Ok(Some(media));
     }
-    if scene::short_tiktok_url(&url) {
+    if hint != Some("website") && scene::short_tiktok_url(&url) {
         for _ in 0..5 {
             let Ok(response) = state.client.get(url.clone()).send().await else {
                 break;
@@ -269,20 +284,52 @@ async fn resolve_link(
         return Ok(describe(link.trim(), Some("webvideo"), None));
     }
     let original = url.clone();
+    let mut title = None;
+    let mut thumbnail = None;
     for _ in 0..4 {
-        let Ok(response) = state.client.head(url.clone()).send().await else {
+        if !scene::public_video_url(&url) {
+            break;
+        }
+        let Ok(mut response) = state.client.get(url.clone()).send().await else {
             break;
         };
         if response.status().is_success() {
-            let kind = response
+            let mime = response
                 .headers()
                 .get(reqwest::header::CONTENT_TYPE)
                 .and_then(|value| value.to_str().ok())
-                .and_then(|value| value.split('/').next())
-                .filter(|value| matches!(*value, "image" | "video" | "audio" | "model"));
-            if let Some(media) = kind.and_then(|kind| describe(original.as_str(), Some(kind), None))
-            {
-                return Ok(Some(media));
+                .and_then(|value| value.split(';').next())
+                .unwrap_or_default();
+            if hint != Some("website") {
+                let kind = mime
+                    .split('/')
+                    .next()
+                    .filter(|kind| matches!(*kind, "image" | "video" | "audio" | "model"));
+                if let Some(media) =
+                    kind.and_then(|kind| describe(original.as_str(), Some(kind), None))
+                {
+                    return Ok(Some(media));
+                }
+            }
+            if matches!(mime, "text/html" | "application/xhtml+xml" | "") {
+                const MAX_HTML: usize = 256 * 1024;
+                let mut bytes = Vec::new();
+                while bytes.len() < MAX_HTML {
+                    let Ok(Some(chunk)) = response.chunk().await else {
+                        break;
+                    };
+                    bytes.extend_from_slice(&chunk[..chunk.len().min(MAX_HTML - bytes.len())]);
+                }
+                let metadata = website_metadata(&String::from_utf8_lossy(&bytes));
+                if hint != Some("website") && metadata.video {
+                    return Ok(describe(original.as_str(), Some("webvideo"), None));
+                }
+                title = metadata.title;
+                thumbnail = metadata
+                    .thumbnail
+                    .and_then(|image| url.join(&image).ok())
+                    .filter(scene::public_video_url)
+                    .map(|image| image.to_string());
             }
             break;
         }
@@ -299,18 +346,87 @@ async fn resolve_link(
             break;
         };
         url = next;
-        if let Some(media) = describe(url.as_str(), None, None) {
+        if let Some(media) = describe(url.as_str(), None, None).filter(|_| hint != Some("website"))
+        {
             if media.src.is_some() {
                 return Ok(describe(original.as_str(), Some(&media.kind), None));
             }
             return Ok(Some(media));
         }
     }
-    Ok(describe(original.as_str(), Some("webvideo"), None))
+    Ok(
+        describe(original.as_str(), Some("website"), None).map(|mut media| {
+            if let Some(title) = title {
+                media.name = title;
+            }
+            media.thumbnail = thumbnail;
+            media
+        }),
+    )
 }
 
-async fn discard(action: &str) -> bool {
+struct WebsiteMetadata {
+    title: Option<String>,
+    thumbnail: Option<String>,
+    video: bool,
+}
+
+fn website_metadata(source: &str) -> WebsiteMetadata {
+    use scraper::{Html, Selector};
+
+    let document = Html::parse_document(source);
+    let first = |selector| document.select(&Selector::parse(selector).unwrap()).next();
+    let meta = |selector| {
+        first(selector)
+            .and_then(|tag| tag.value().attr("content"))
+            .filter(|content| !content.trim().is_empty())
+    };
+    let title = meta("meta[property='og:title']")
+        .map(str::to_owned)
+        .or_else(|| first("title").map(|tag| tag.text().collect::<String>()))
+        .map(|title| {
+            title
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .chars()
+                .take(200)
+                .collect::<String>()
+        })
+        .filter(|title| !title.is_empty());
+    WebsiteMetadata {
+        title,
+        thumbnail: meta("meta[property='og:image'], meta[name='twitter:image']").map(str::to_owned),
+        video: first("video[src]:not([src='']), video source[src]:not([src=''])").is_some()
+            || meta("meta[property='og:video'], meta[property='og:video:url'], meta[property='og:video:secure_url']").is_some()
+            || meta("meta[property='og:type']").is_some_and(|kind| kind.starts_with("video")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::website_metadata;
+
+    #[test]
+    fn detects_video_metadata_and_reads_website_details() {
+        let website = website_metadata(
+            r#"
+            <title>  Research &amp; Design </title>
+            <meta property="og:image" content="/card.png">
+            <meta property="og:video" content="">
+        "#,
+        );
+        assert_eq!(website.title.as_deref(), Some("Research & Design"));
+        assert_eq!(website.thumbnail.as_deref(), Some("/card.png"));
+        assert!(!website.video);
+        assert!(website_metadata(r#"<video><source src="/clip.mp4"></video>"#).video);
+        assert!(website_metadata(r#"<meta property="og:type" content="video.other">"#).video);
+    }
+}
+
+async fn discard(window: &WebviewWindow, action: &str) -> bool {
     let result = AsyncMessageDialog::new()
+        .set_parent(window)
         .set_title("Unsaved board")
         .set_description("This board has unsaved changes.")
         .set_level(MessageLevel::Warning)
@@ -374,6 +490,12 @@ fn popup(window: &WebviewWindow, state: &Runtime, value: &Value) -> Result<(), S
         }
         if options["video"].as_bool() == Some(true) {
             menu = menu.text("trim", "Edit video loop…");
+        }
+        if options["compress"].as_bool() == Some(true) {
+            menu = menu.text("compress", "Compress video…");
+        }
+        if options["image"].as_bool() == Some(true) {
+            menu = menu.text("palette", "Extract color palette…");
         }
         if options["note"].as_bool() == Some(true) {
             menu = menu.text("note-edit", "Edit note…");
@@ -500,7 +622,8 @@ async fn frame_request(
                     .map_err(err)?,
                 "drag" => window.start_dragging().map_err(err)?,
                 "close" => {
-                    if !state.dirty.load(Ordering::Relaxed) || discard("Close without saving").await
+                    if !state.dirty.load(Ordering::Relaxed)
+                        || discard(&window, "Close without saving").await
                     {
                         state.closing.store(true, Ordering::Relaxed);
                         web_video::close_all(app);
@@ -520,9 +643,10 @@ async fn frame_request(
             );
             Ok(Value::Null)
         }
-        "discard" => Ok(json!(discard(input(&payload, "action")).await)),
+        "discard" => Ok(json!(discard(&window, input(&payload, "action")).await)),
         "origin" => Ok(json!(state.player_origin)),
         "select-board" => match AsyncFileDialog::new()
+            .set_parent(&window)
             .set_title("Open board")
             .add_filter("Frame and AnimRef boards", &["frame", "purgif"])
             .pick_file()
@@ -532,9 +656,10 @@ async fn frame_request(
             None => Ok(Value::Null),
         },
         "open-board" => open_board(app, state, PathBuf::from(input(&payload, "path"))).await,
-        "save-board" => save_board(state, payload).await,
+        "save-board" => save_board(&window, state, payload).await,
         "select-media" => {
             let files = AsyncFileDialog::new()
+                .set_parent(&window)
                 .set_title("Add media or files")
                 .pick_files()
                 .await
@@ -557,6 +682,14 @@ async fn frame_request(
         "resolve-link" => Ok(json!(
             resolve_link(state, input(&payload, "link"), payload["hint"].as_str()).await?
         )),
+        "open-website" => {
+            let url = web_url(input(&payload, "link")).ok_or("Enter a valid website URL.")?;
+            open::that_detached(url.as_str()).map_err(err)?;
+            Ok(Value::Null)
+        }
+        "transfer-begin" => transfers::begin(state, &payload),
+        "transfer-finish" => transfers::finish(app, state, &payload),
+        "transfer-cancel" => transfers::cancel(state, &payload),
         "copy" => {
             copy_refs(&payload["elements"])?;
             Ok(Value::Null)
@@ -639,11 +772,14 @@ fn main() {
                 player_origin: origin,
                 profile,
                 package_cache: cache_path,
+                transfers: Mutex::default(),
                 client: reqwest::Client::builder()
                     .timeout(Duration::from_secs(6))
                     .redirect(reqwest::redirect::Policy::none())
                     .build()?,
             });
+            #[cfg(windows)]
+            transfers::listen_for_file_paths(&app.get_webview_window("main").unwrap())?;
             Ok(())
         })
         .on_menu_event(|app, event| {
@@ -682,14 +818,6 @@ fn main() {
                         std::thread::spawn(move || web_video::close_all(&app));
                     }
                 }
-                WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, position }) => {
-                    let scale = window.scale_factor().unwrap_or(1.0);
-                    let point = position.to_logical::<f64>(scale);
-                    let _ = window.emit(
-                        "frame-files-dropped",
-                        json!({"paths":paths,"x":point.x,"y":point.y}),
-                    );
-                }
                 WindowEvent::Resized(_) => {
                     if let Some(main) = window.app_handle().get_webview_window("main") {
                         let _ = main.emit("frame-window-state", window_state(&main));
@@ -700,6 +828,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             frame_request,
+            transfers::write_media_chunk,
             web_video::start_web_video
         ])
         .build(tauri::generate_context!())
