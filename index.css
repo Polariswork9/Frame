@@ -32,7 +32,6 @@ i[data-icon] > svg.lucide { display: block; width: var(--frame-icon-size); heigh
 .pin { color: var(--ui-fg-muted); }
 .titlebar .pin[aria-pressed="true"] { background: transparent; color: var(--ui-ink); }
 .titlebar .pin[aria-pressed="true"]:hover { background: var(--ui-surface-2); }
-.tool.active { background: var(--ui-primary); color: var(--ui-on-primary); }
 .window-buttons { display: flex; flex: none; }
 .window-buttons .ui-btn { width: var(--ui-h-sm); padding: 0; }
 .window-buttons .close-window:hover { background: var(--ui-danger-soft); color: var(--ui-danger-text); }
@@ -43,8 +42,6 @@ i[data-icon] > svg.lucide { display: block; width: var(--frame-icon-size); heigh
 .tools, .toolbar-actions {
   display: flex; align-items: center; gap: var(--ui-space-1);
 }
-.pen-color button::before { content: ""; width: var(--ui-space-3); height: var(--ui-space-3); flex: none; background: var(--swatch); border-radius: var(--ui-radius-round); border: 1px solid var(--ui-border); }
-.tool-menu [aria-checked="true"] { background: var(--ui-ink-soft); }
 .board {
   --scale: 1;
   position: relative; isolation: isolate; overflow: hidden; touch-action: none; outline: none;
@@ -64,24 +61,61 @@ i[data-icon] > svg.lucide { display: block; width: var(--frame-icon-size); heigh
   max-width: calc(100% - var(--ui-space-4)); padding: var(--ui-space-2);
 }
 .board-actions { inset-block-start: var(--ui-space-3); inset-inline-end: var(--ui-space-3); }
-.tool-shelf { inset-block-end: var(--ui-space-5); inset-inline: 0; margin-inline: auto; cursor: grab; }
+.tool-shelf {
+  inset-block-end: var(--ui-space-5); inset-inline: 0; margin-inline: auto;
+  padding: var(--ui-space-1) var(--ui-space-2);
+  cursor: grab;
+}
 .tool-shelf[data-moved] { left: var(--shelf-x); right: auto; top: var(--shelf-y); bottom: auto; margin-inline: 0; }
 .tool-shelf[data-dragging] { user-select: none; cursor: grabbing; }
 .shelf-tools { display: flex; align-items: center; gap: var(--ui-space-1); flex-wrap: nowrap; }
-.tool-split { display: flex; position: relative; align-items: center; }
-.tool-split > button:first-child { border-start-end-radius: 0; border-end-end-radius: 0; }
-.tool-split .split-toggle { width: var(--ui-space-6); padding-inline: 0; border-start-start-radius: 0; border-end-start-radius: 0; }
-.split-toggle i[data-icon] { --frame-icon-size: calc(1.125 * var(--ui-u)); }
-.split-toggle[aria-expanded="true"] { background: var(--ui-surface-3); }
-.tool-menu {
-  position: absolute; z-index: 4; inset-block-end: calc(100% + var(--ui-space-2)); inset-inline-start: 0;
-  min-width: 9rem; display: grid; gap: var(--ui-space-1); padding: var(--ui-space-1);
+.shelf-tools > .tool {
+  min-inline-size: calc(7 * var(--ui-u)); padding-inline: var(--ui-space-3);
+  border-radius: calc(var(--ui-radius-md) - var(--ui-space-1)); font-size: var(--ui-text-sm);
 }
-.tool-shelf[data-menu-below] .tool-menu { inset-block: calc(100% + var(--ui-space-2)) auto; }
-.tool-menu button { display: flex; align-items: center; gap: var(--ui-space-2); }
-.tool-menu kbd { margin-inline-start: auto; }
-.tool-color-row { display: flex; align-items: center; justify-content: space-between; gap: var(--ui-space-3); padding: var(--ui-space-2); font-size: var(--ui-text-sm); white-space: nowrap; }
-.tool-color-row input { width: var(--ui-h-sm); height: var(--ui-h-sm); padding: var(--ui-space-1); cursor: pointer; }
+.shelf-tools > .tool i[data-icon] { --frame-icon-size: calc(1.45 * var(--ui-u)); }
+.tool-shelf .ui-btn[aria-pressed="true"]:not(.ink-swatch) {
+  background: var(--ui-primary-soft); color: var(--ui-primary-text);
+}
+.tool-options {
+  position: absolute; inset-block-end: calc(100% + var(--ui-space-2)); width: max-content;
+  max-width: calc(100vw - var(--ui-space-4)); justify-content: center; cursor: default;
+  gap: var(--ui-space-1); padding: var(--ui-space-1);
+}
+.tool-shelf[data-options-below] .tool-options { inset-block: calc(100% + var(--ui-space-2)) auto; }
+.tool-options-group { display: flex; align-items: center; gap: 1px; }
+.tool-options-group + .tool-options-group { padding-inline-start: var(--ui-space-1); border-inline-start: 1px solid var(--ui-border); }
+.tool-options .ui-btn { border-radius: var(--ui-radius-sm); box-shadow: none; }
+.tool-options i[data-icon] { --frame-icon-size: calc(1.2 * var(--ui-u)); }
+.stroke-sample {
+  width: var(--ui-space-4); height: 2px;
+  background: currentColor; border-radius: var(--ui-radius-full); transform: rotate(-20deg);
+}
+[data-width="wide"] .stroke-sample { height: 5px; }
+.ink-swatch::before {
+  content: ""; width: var(--ui-space-4); aspect-ratio: 1;
+  background: var(--swatch); border-radius: var(--ui-radius-full); border: 1px solid var(--ui-border);
+}
+.ink-swatch[aria-pressed="true"]::before {
+  box-shadow: 0 0 0 2px var(--ui-surface), 0 0 0 3px var(--ui-primary);
+}
+.tool-options .ink-swatch[aria-pressed="true"] { background: transparent; }
+.tool-options .ink-swatch:not([aria-pressed="true"]):hover { background: var(--ui-ink-soft); }
+.tool-color-row { display: flex; align-items: center; gap: var(--ui-space-2); padding-inline-start: var(--ui-space-2); font-size: var(--ui-text-sm); white-space: nowrap; }
+.tool-color {
+  position: relative; display: grid; place-items: center; flex: none;
+  width: var(--ui-h-sm); height: var(--ui-h-sm); border-radius: var(--ui-radius-sm); cursor: pointer;
+}
+.tool-color:hover { background: var(--ui-surface-3); }
+.tool-color:has(input:focus-visible) { outline: 2px solid var(--ui-highlight); }
+.tool-color:has(input:disabled) { opacity: .5; cursor: default; }
+.tool-color input { position: absolute; inset: 0; margin: 0; width: 100%; height: 100%; opacity: 0; cursor: inherit; }
+.tool-color::before {
+  content: ""; width: var(--ui-space-4); aspect-ratio: 1;
+  background: var(--tool-swatch, var(--ui-primary)); border-radius: var(--ui-radius-full);
+  box-shadow: 0 0 0 2px var(--ui-surface), 0 0 0 3px var(--ui-border-hover);
+}
+#text-options .tool-color::before { background: var(--tool-swatch, var(--ui-fg)); }
 #world { position: absolute; inset: 0; transform-origin: 0 0; pointer-events: none; }
 #empty {
   position: absolute; inset-block-start: 50%; inset-inline-start: 50%; transform: translate(-50%, -50%);

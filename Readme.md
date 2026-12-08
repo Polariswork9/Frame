@@ -13,8 +13,8 @@ Frame là bảng tham chiếu đa phương tiện cho Windows, chạy trên Rust
 - PDF, bảng tính, phông chữ, lưu trữ, ảnh HEIC và Camera RAW hiện dưới dạng thẻ tệp. Thẻ văn bản, Markdown, CSV và mã nguồn có đoạn xem trước ngắn. **Open file** mở tệp trong ứng dụng mặc định.
 - Kéo từ vùng trống để quét chọn. Giữ **Shift** để chọn thêm. **Ctrl+D** nhân bản vùng chọn. **Ctrl+Z** hoàn tác, **Ctrl+Shift+Z** làm lại.
 - Thanh công cụ ngang có nhóm **Pen**, **Shape** và **Text**. Nhấn **P** để vẽ bút, **M** cho marker, **E** để quét xóa nét và hình, **S** để vẽ hình và **T** để bấm lên canvas rồi gõ ghi chú. Nhấn **V** hoặc **Esc** để trở về chế độ chọn thẻ.
-- Mở menu bên cạnh công cụ để chọn màu bút, marker hoặc text. Có thể đổi màu một ghi chú bằng cách chọn ghi chú rồi dùng bộ chọn màu **Text**.
-- Mở **Shape style** trong menu **Shape** để đặt màu fill, màu viền và độ dày viền cho hình mới. Khi chọn một hình đã vẽ, nút **Edit shape style** chỉnh riêng hình đó.
+- Khi bật công cụ, hàng tuỳ chọn phía trên cho phép đổi màu và độ dày nét của Pen hoặc Marker. Chọn một ghi chú để đổi màu ngay trong hàng tuỳ chọn **Text**.
+- Bật **Shape** rồi bấm **Style** để đặt màu fill, màu viền và độ dày viền cho hình mới. Khi chọn một hình đã vẽ, nút **Edit shape style** chỉnh riêng hình đó.
 - Kéo chuột phải để di chuyển cửa sổ. Kéo chuột giữa hoặc giữ **Space** để di chuyển canvas. Cuộn hoặc giữ **Ctrl+Space** và kéo để thu phóng.
 - Chọn video rồi bấm **Loop** hoặc nhấp đúp để đặt hai mốc. Khả năng phát tệp phụ thuộc codec mà WebView2 hỗ trợ. Với video yêu cầu đăng nhập, có DRM hoặc bị giới hạn xem trước, thẻ video có nút **Open video page** để mở trang nguồn.
 - Rê chuột lên thẻ video để hiện **Play/Pause** và timeline. Kéo thanh tua tới khung hình cần ghi chú rồi bấm **Add note at playhead** ngay trên thẻ. Bấm vào một mốc đã đánh dấu để nhảy tới đó, xem hoặc chỉnh sửa ghi chú.

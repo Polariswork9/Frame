@@ -82,42 +82,41 @@
     </section>
     <nav id="tool-shelf" class="ui-toolbar ui-popup tool-shelf" aria-label="Canvas tools" tabindex="0" aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown Home">
       <div id="shelf-tools" class="ui-toolbar shelf-tools" role="toolbar" aria-label="Drawing and editing tools">
-        <div class="tool-split">
-          <button id="ink-tool" type="button" class="ui-btn ui-btn--ghost tool" data-action="ink-tool" title="Pen (P)" aria-pressed="false"><i data-icon="pen"></i><span>Pen</span></button>
-          <button type="button" class="ui-btn ui-btn--icon ui-btn--ghost split-toggle" data-action="tool-menu" aria-label="Choose drawing tool or color" aria-haspopup="menu" aria-expanded="false" aria-controls="ink-menu"><i data-icon="chevron"></i></button>
-          <div id="ink-menu" class="ui-popup tool-menu" role="menu" aria-label="Drawing tools" hidden>
-            <div role="group" aria-label="Drawing tool">
-              <button type="button" class="ui-menu-item" role="menuitemradio" data-action="pen" aria-checked="true"><i data-icon="pen"></i><span>Pen</span><kbd class="ui-kbd">P</kbd></button>
-              <button type="button" class="ui-menu-item" role="menuitemradio" data-action="marker" aria-checked="false"><i data-icon="marker"></i><span>Marker</span><kbd class="ui-kbd">M</kbd></button>
-              <button type="button" class="ui-menu-item" role="menuitemradio" data-action="eraser" aria-checked="false"><i data-icon="eraser"></i><span>Eraser</span><kbd class="ui-kbd">E</kbd></button>
-            </div>
-            <span class="ui-separator" role="separator"></span>
-            <div class="pen-color" role="group" aria-label="Drawing color">
-              <button type="button" class="ui-menu-item" role="menuitemradio" data-action="color" data-color="#d8fa75" aria-checked="true">Lime</button>
-              <button type="button" class="ui-menu-item" role="menuitemradio" data-action="color" data-color="#f2f3eb" aria-checked="false">White</button>
-              <button type="button" class="ui-menu-item" role="menuitemradio" data-action="color" data-color="#f6a388" aria-checked="false">Coral</button>
-              <label class="tool-color-row">Custom color <input class="ui-input" type="color" id="ink-color" value="#d8fa75"></label>
-            </div>
-          </div>
+        <button id="ink-tool" type="button" class="ui-btn ui-btn--ghost tool" data-action="ink-tool" title="Pen (P)" aria-pressed="false" aria-controls="ink-options"><i data-icon="pen"></i><span>Pen</span></button>
+        <button id="shape-tool" type="button" class="ui-btn ui-btn--ghost tool" data-action="shape-tool" title="Shape (S)" aria-pressed="false" aria-controls="shape-options"><i data-icon="shape"></i><span>Shape</span></button>
+        <button id="text-tool" type="button" class="ui-btn ui-btn--ghost tool" data-action="note" title="Text note (T)" aria-pressed="false" aria-controls="text-options"><i data-icon="note"></i><span>Text</span></button>
+      </div>
+      <div id="ink-options" class="ui-toolbar ui-popup tool-options" role="group" aria-label="Drawing options" hidden>
+        <div id="ink-modes" class="tool-options-group" role="group" aria-label="Drawing tool">
+          <button type="button" class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" data-action="pen" aria-pressed="true" aria-label="Pen" title="Pen (P)"><i data-icon="pen"></i></button>
+          <button type="button" class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" data-action="marker" aria-pressed="false" aria-label="Marker" title="Marker (M)"><i data-icon="marker"></i></button>
+          <button type="button" class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" data-action="eraser" aria-pressed="false" aria-label="Eraser" title="Eraser (E)"><i data-icon="eraser"></i></button>
         </div>
-        <div class="tool-split">
-          <button id="shape-tool" type="button" class="ui-btn ui-btn--ghost tool" data-action="shape-tool" title="Shape (S)" aria-pressed="false"><i data-icon="shape"></i><span>Shape</span></button>
-          <button type="button" class="ui-btn ui-btn--icon ui-btn--ghost split-toggle" data-action="tool-menu" aria-label="Choose shape" aria-haspopup="menu" aria-expanded="false" aria-controls="shape-menu"><i data-icon="chevron"></i></button>
-          <div id="shape-menu" class="ui-popup tool-menu" role="menu" aria-label="Shape tools" hidden>
-            <button type="button" class="ui-menu-item" role="menuitemradio" data-action="shape" data-shape="rectangle" aria-checked="true"><i data-icon="rectangle"></i><span>Rectangle</span></button>
-            <button type="button" class="ui-menu-item" role="menuitemradio" data-action="shape" data-shape="ellipse" aria-checked="false"><i data-icon="ellipse"></i><span>Ellipse</span></button>
-            <button type="button" class="ui-menu-item" role="menuitemradio" data-action="shape" data-shape="arrow" aria-checked="false"><i data-icon="arrow"></i><span>Arrow</span></button>
-            <span class="ui-separator" role="separator"></span>
-            <button type="button" class="ui-menu-item" role="menuitem" data-action="shape-defaults"><i data-icon="shape-style"></i><span>Shape style…</span></button>
-          </div>
+        <div class="tool-options-group" role="group" aria-label="Stroke width">
+          <button type="button" class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" data-action="ink-width" data-width="fine" aria-pressed="true" aria-label="Fine stroke" title="Fine stroke"><span class="stroke-sample" aria-hidden="true"></span></button>
+          <button type="button" class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" data-action="ink-width" data-width="wide" aria-pressed="false" aria-label="Wide stroke" title="Wide stroke"><span class="stroke-sample" aria-hidden="true"></span></button>
         </div>
-        <div class="tool-split">
-          <button type="button" class="ui-btn ui-btn--ghost tool" data-action="note" aria-pressed="false" title="Text note (T)"><i data-icon="note"></i><span>Text</span></button>
-          <button type="button" class="ui-btn ui-btn--icon ui-btn--ghost split-toggle" data-action="tool-menu" aria-label="Choose text color" aria-expanded="false" aria-controls="text-menu"><i data-icon="chevron"></i></button>
-          <div id="text-menu" class="ui-popup tool-menu" hidden>
-            <label class="tool-color-row">Text color <input class="ui-input" type="color" id="text-color" value="#f2f3eb"></label>
-          </div>
+        <div class="tool-options-group ink-colors" role="group" aria-label="Drawing color">
+          <button type="button" class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost ink-swatch" data-action="color" data-color="#d8fa75" aria-pressed="true" aria-label="Lime" title="Lime"></button>
+          <button type="button" class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost ink-swatch" data-action="color" data-color="#f2f3eb" aria-pressed="false" aria-label="White" title="White"></button>
+          <button type="button" class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost ink-swatch" data-action="color" data-color="#f6a388" aria-pressed="false" aria-label="Coral" title="Coral"></button>
+          <button type="button" class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost ink-swatch" data-action="color" data-color="#7bbafa" aria-pressed="false" aria-label="Blue" title="Blue"></button>
+          <button type="button" class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost ink-swatch" data-action="color" data-color="#bd9aef" aria-pressed="false" aria-label="Lavender" title="Lavender"></button>
+          <label class="tool-color" title="Custom drawing color"><input type="color" id="ink-color" value="#d8fa75" aria-label="Custom drawing color"></label>
         </div>
+      </div>
+      <div id="shape-options" class="ui-toolbar ui-popup tool-options" role="group" aria-label="Shape options" hidden>
+        <div class="tool-options-group" role="group" aria-label="Shape">
+          <button type="button" class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" data-action="shape" data-shape="rectangle" aria-pressed="true" aria-label="Rectangle" title="Rectangle"><i data-icon="rectangle"></i></button>
+          <button type="button" class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" data-action="shape" data-shape="ellipse" aria-pressed="false" aria-label="Ellipse" title="Ellipse"><i data-icon="ellipse"></i></button>
+          <button type="button" class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" data-action="shape" data-shape="arrow" aria-pressed="false" aria-label="Arrow" title="Arrow"><i data-icon="arrow"></i></button>
+        </div>
+        <div class="tool-options-group">
+          <button type="button" class="ui-btn ui-btn--sm ui-btn--ghost" data-action="shape-defaults"><i data-icon="shape-style"></i>Style</button>
+        </div>
+      </div>
+      <div id="text-options" class="ui-toolbar ui-popup tool-options" role="group" aria-label="Text options" hidden>
+        <label class="tool-color-row">Text color <span class="tool-color"><input type="color" id="text-color" value="#f2f3eb"></span></label>
       </div>
     </nav>
   </main>

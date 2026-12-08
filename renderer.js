@@ -36,10 +36,12 @@ let styledShape;
 let eraseContext;
 let orbitItem;
 let editedVideoNote;
-let openShelfMenu;
+let shelfOptions;
 let shelfDrag;
 let shelfPosition;
 const inkColors = { pen: '#d8fa75', marker: '#d8fa75' };
+const inkWidths = { pen: 'fine', marker: 'fine' };
+const strokeWidths = { pen: { fine: 3, wide: 6 }, marker: { fine: 16, wide: 24 } };
 let textColor;
 let gesture;
 let windowGesture;
@@ -116,17 +118,30 @@ function refreshStatus() {
   element('toolbar-media').classList.toggle('ui-btn--outline', !empty.hidden);
 }
 
-function refreshInkColor() {
+function setToolSwatch(picker, color) {
+  picker.value = color;
+  picker.parentElement.style.setProperty('--tool-swatch', color);
+}
+
+function refreshInkOptions() {
   const current = inkColors[inkTool] || inkColors.pen;
-  element('ink-color').value = current;
-  for (const button of element('ink-menu').querySelectorAll('[data-color]')) {
-    button.setAttribute('aria-checked', String(button.dataset.color === current));
+  const erasing = inkTool === 'eraser';
+  const picker = element('ink-color');
+  setToolSwatch(picker, current);
+  picker.disabled = erasing;
+  for (const button of element('ink-modes').querySelectorAll('button')) {
+    button.setAttribute('aria-pressed', String(button.dataset.action === inkTool));
+  }
+  for (const button of element('ink-options').querySelectorAll('[data-color], [data-width]')) {
+    button.disabled = erasing;
+    const pressed = button.dataset.color === current || button.dataset.width === inkWidths[inkTool];
+    button.setAttribute('aria-pressed', String(!erasing && pressed));
   }
 }
 
 function applyTextColor(color) {
   textColor = color;
-  element('text-color').value = color;
+  setToolSwatch(element('text-color'), color);
   const item = selected.size === 1 ? selected.values().next().value : null;
   if (item?.type === 'text') {
     if (item.textColor === color) return;
@@ -212,7 +227,7 @@ function setSelection(next) {
   const former = selected.size === 1 ? selected.values().next().value : null;
   selected = new Set(next);
   const single = selected.size === 1 ? selected.values().next().value : null;
-  element('text-color').value = single?.textColor || textColor || '#f2f3eb';
+  setToolSwatch(element('text-color'), single?.textColor || textColor || '#f2f3eb');
   if (orbitItem && orbitItem !== single) setModelOrbit(null);
   for (const item of new Set([...previous, ...selected])) {
     item.node.classList.toggle('selected', selected.has(item));
@@ -224,6 +239,7 @@ function setSelection(next) {
     syncVideoPlayback(former);
     syncVideoPlayback(single);
   }
+  refreshShelfOptions(single);
   refreshStatus();
 }
 
@@ -237,41 +253,46 @@ function setTool(next) {
   inkButton.querySelector('span').textContent = label;
   inkButton.dataset.tip = inkButton.title = label + ' (' + label[0] + ')';
   setIcon(inkButton.querySelector('i'), inkTool);
-  for (const option of element('ink-menu').querySelectorAll('[role="group"]:first-child button')) {
-    option.setAttribute('aria-checked', String(option.dataset.action === inkTool));
-  }
-  refreshInkColor();
-  for (const option of element('shape-menu').querySelectorAll('[data-shape]')) {
-    option.setAttribute('aria-checked', String(option.dataset.shape === shape));
+  refreshInkOptions();
+  for (const option of element('shape-options').querySelectorAll('[data-shape]')) {
+    option.setAttribute('aria-pressed', String(option.dataset.shape === shape));
   }
   for (const [button, active] of [[inkButton, tool === inkTool], [element('shape-tool'), tool === 'shape'],
-    [shelfTools.querySelector('[data-action="note"]'), tool === 'note']]) {
-    button.classList.toggle('active', active);
+    [element('text-tool'), tool === 'note']]) {
     button.setAttribute('aria-pressed', String(active));
   }
   if (['pen', 'marker', 'eraser', 'shape', 'note'].includes(tool)) setSelection([]);
-  else refreshStatus();
+  else {
+    refreshShelfOptions(selected.size === 1 ? selected.values().next().value : null);
+    refreshStatus();
+  }
 }
 
-function closeShelfMenu(restore = false) {
-  if (!openShelfMenu) return;
-  const { button, menu } = openShelfMenu;
-  openShelfMenu = null;
-  button.setAttribute('aria-expanded', 'false');
-  menu.hidden = true;
-  if (restore) button.focus();
+function refreshShelfOptions(single) {
+  let nextOptions;
+  if (tool === inkTool) nextOptions = element('ink-options');
+  else if (tool === 'shape') nextOptions = element('shape-options');
+  else if (tool === 'note' || tool === 'select' && single?.type === 'text') nextOptions = element('text-options');
+  if (nextOptions === shelfOptions) return;
+  if (shelfOptions) shelfOptions.hidden = true;
+  shelfOptions = nextOptions;
+  if (shelfOptions) {
+    shelfOptions.hidden = false;
+    placeShelfOptions();
+  }
 }
 
-function toggleShelfMenu(button) {
-  const wasOpen = openShelfMenu?.button === button;
-  closeShelfMenu();
-  if (wasOpen) return;
-  const menu = element(button.getAttribute('aria-controls'));
-  openShelfMenu = { button, menu };
-  button.setAttribute('aria-expanded', 'true');
-  menu.hidden = false;
-  shelf.toggleAttribute('data-menu-below', shelf.offsetTop < menu.offsetHeight + 16);
-  (menu.querySelector('[aria-checked="true"]') || menu.querySelector('button, input'))?.focus();
+function placeShelfOptions() {
+  if (!shelfOptions) return;
+  const edge = 8;
+  const boardBounds = board.getBoundingClientRect();
+  const shelfBounds = shelf.getBoundingClientRect();
+  const width = shelfOptions.getBoundingClientRect().width;
+  const left = shelfBounds.left - boardBounds.left;
+  const centered = left + (shelfBounds.width - width) / 2;
+  const safeLeft = clamp(centered, edge, Math.max(edge, boardBounds.width - width - edge));
+  shelfOptions.style.left = (safeLeft - left - shelf.clientLeft) + 'px';
+  shelf.toggleAttribute('data-options-below', shelf.offsetTop < shelfOptions.offsetHeight + 20);
 }
 
 function placeShelf(position) {
@@ -280,6 +301,7 @@ function placeShelf(position) {
     shelf.removeAttribute('data-moved');
     shelf.style.removeProperty('--shelf-x');
     shelf.style.removeProperty('--shelf-y');
+    placeShelfOptions();
     return;
   }
   const x = clamp(position.x, 8, Math.max(8, board.clientWidth - shelf.offsetWidth - 8));
@@ -288,6 +310,7 @@ function placeShelf(position) {
   shelf.setAttribute('data-moved', '');
   shelf.style.setProperty('--shelf-x', x + 'px');
   shelf.style.setProperty('--shelf-y', y + 'px');
+  placeShelfOptions();
 }
 
 function currentShelfPosition() {
@@ -296,9 +319,8 @@ function currentShelfPosition() {
 }
 
 shelf.addEventListener('pointerdown', event => {
-  if (!event.isPrimary || event.button !== 0 || shelfDrag || gesture || event.target.closest('button, .tool-menu')) return;
+  if (!event.isPrimary || event.button !== 0 || shelfDrag || gesture || event.target.closest('button, .tool-options')) return;
   event.preventDefault();
-  closeShelfMenu();
   shelf.focus({ preventScroll: true });
   shelfDrag = {
     pointer: event.pointerId,
@@ -338,38 +360,50 @@ shelf.addEventListener('keydown', event => {
   if (delta) placeShelf({ x: x + delta[0], y: y + delta[1] });
   else placeShelf(null);
 });
-new ResizeObserver(() => { if (shelfPosition) placeShelf(shelfPosition); }).observe(board);
+new ResizeObserver(() => {
+  if (shelfPosition) placeShelf(shelfPosition);
+  else placeShelfOptions();
+}).observe(board);
 
-const shelfButtons = () => [...shelfTools.querySelectorAll('button:not(.tool-menu button):enabled')];
+const shelfButtons = [...shelfTools.querySelectorAll('button')];
 function updateShelfTabStop(current) {
-  for (const button of shelfTools.querySelectorAll('button:not(.tool-menu button)')) {
+  for (const button of shelfButtons) {
     button.tabIndex = button === current ? 0 : -1;
   }
 }
-updateShelfTabStop(shelfButtons()[0]);
+updateShelfTabStop(shelfButtons[0]);
 shelfTools.addEventListener('focusin', event => {
-  if (shelfButtons().includes(event.target)) updateShelfTabStop(event.target);
+  if (shelfButtons.includes(event.target)) updateShelfTabStop(event.target);
 });
-shelfTools.addEventListener('keydown', event => {
-  if (openShelfMenu && event.key === 'Escape') {
+shelf.addEventListener('keydown', event => {
+  const inOptions = event.target.closest('.tool-options');
+  const below = shelf.hasAttribute('data-options-below');
+  const towardsOptions = below ? 'ArrowDown' : 'ArrowUp';
+  const towardsMain = below ? 'ArrowUp' : 'ArrowDown';
+  const controls = shelfOptions ? [...shelfOptions.querySelectorAll('button:enabled, input:enabled')] : [];
+  const mainButton = shelfButtons.find(button => button.getAttribute('aria-controls') === shelfOptions?.id);
+  if (inOptions && event.key === 'Escape') {
     event.preventDefault();
     event.stopPropagation();
-    closeShelfMenu(true);
+    mainButton?.focus();
+    setSelection([]);
+    setTool('select');
     return;
   }
-  const menu = event.target.closest('.tool-menu');
-  const buttons = menu ? [...menu.querySelectorAll('button, input')] : shelfButtons();
+  if (inOptions && event.key === towardsMain || event.target === mainButton && event.key === towardsOptions) {
+    event.preventDefault();
+    (inOptions ? mainButton : controls[0])?.focus();
+    return;
+  }
+  const buttons = inOptions ? controls : shelfButtons;
   const current = buttons.indexOf(event.target);
   if (current < 0) return;
-  const offset = menu ? { ArrowUp: -1, ArrowDown: 1 } : { ArrowLeft: -1, ArrowRight: 1 };
+  const offset = { ArrowLeft: -1, ArrowRight: 1 };
   const next = offset[event.key];
   if (!next && event.key !== 'Home' && event.key !== 'End') return;
   event.preventDefault();
   buttons[event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 :
     (current + next + buttons.length) % buttons.length].focus();
-});
-document.addEventListener('pointerdown', event => {
-  if (openShelfMenu && !event.target.closest('.tool-split')) closeShelfMenu();
 });
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
@@ -1372,7 +1406,9 @@ function startDrawing(point) {
   const ratio = window.devicePixelRatio;
   const marker = tool === 'marker';
   const opacity = marker ? 0.38 : 1;
-  const style = tool === 'shape' ? { ...shapeStyle, shape } : { stroke: inkColors[tool], width: (marker ? 16 : 3) / view.scale, shape: null };
+  const style = tool === 'shape' ? { ...shapeStyle, shape } : {
+    stroke: inkColors[tool], width: strokeWidths[tool][inkWidths[tool]] / view.scale, shape: null,
+  };
   inkPreview.width = Math.max(1, Math.round(board.clientWidth * ratio));
   inkPreview.height = Math.max(1, Math.round(board.clientHeight * ratio));
   inkPreview.style.opacity = opacity;
@@ -2590,10 +2626,17 @@ async function run(action, value) {
           videoNoteDialog.close();
         }
         break;
-      case 'tool-menu': toggleShelfMenu(value); break;
+      case 'ink-width':
+        if (inkTool !== 'eraser') {
+          inkWidths[inkTool] = value;
+          refreshInkOptions();
+        }
+        break;
       case 'color':
-        inkColors[inkTool === 'eraser' ? 'pen' : inkTool] = value;
-        setTool(inkTool === 'eraser' ? 'pen' : inkTool);
+        if (inkTool !== 'eraser') {
+          inkColors[inkTool] = value;
+          refreshInkOptions();
+        }
         break;
       case 'fit': fit(); break;
       case 'zoom-in': zoom(view.scale * 1.25); break;
@@ -2644,18 +2687,14 @@ for (const button of document.querySelectorAll('[data-color]')) {
 }
 element('ink-color').addEventListener('change', event => {
   run('color', event.target.value);
-  closeShelfMenu(true);
 });
 element('text-color').addEventListener('change', event => {
   applyTextColor(event.target.value);
-  closeShelfMenu(true);
 });
 document.addEventListener('click', event => {
   const button = event.target.closest('button[data-action]');
   if (!button) return;
-  const inMenu = button.closest('.tool-menu');
-  run(button.dataset.action, button.dataset.color || button.dataset.shape || button);
-  if (inMenu) closeShelfMenu(true);
+  run(button.dataset.action, button.dataset.color || button.dataset.shape || button.dataset.width || button);
 });
 
 const modifierActions = {
