@@ -98,6 +98,9 @@ function readScene(data, directory) {
       y: Number.isFinite(item.y) ? item.y : 0,
       width: Number.isFinite(item.width) && item.width > 0 ? item.width : null,
       height: Number.isFinite(item.height) && item.height > 0 ? item.height : null,
+      ...(media.type === 'text' && Number.isFinite(item.textSize) && item.textSize > 0 && { textSize: item.textSize }),
+      ...(media.type === 'text' && /^#[0-9a-f]{6}$/i.test(item.noteFill) && { noteFill: item.noteFill }),
+      ...(typeof item.groupId === 'string' && { groupId: item.groupId }),
       loopPairs,
       activeLoopPair: Number.isInteger(item.activeLoopPair) && loopPairs[item.activeLoopPair] ?
         item.activeLoopPair : 0,

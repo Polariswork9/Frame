@@ -1,15 +1,15 @@
 import {
   createElement, ArrowUpRight, ChevronDown, ChevronUp, Circle, CircleHelp, Clapperboard, Copy, Ellipsis, Eraser, Focus, FolderOpen,
-  Globe, Highlighter, ImagePlus, Link2, Maximize, MessageSquarePlus, Minimize, Minus, Minimize2, Paintbrush, Palette, PanelsTopLeft, PanelTopClose, PanelTopOpen, Pause, Pencil, Pin, PinOff, Play, Plus,
+  Globe, Group, Highlighter, ImagePlus, Link2, Maximize, MessageSquarePlus, Minimize, Minus, Minimize2, Paintbrush, Palette, PanelsTopLeft, PanelTopClose, PanelTopOpen, Pause, Pencil, Pin, PinOff, Play, Plus,
   RectangleHorizontal, Repeat2, RotateCw, Save, Search, Shapes, ShieldCheck, SkipBack, Trash2, Type, Volume2, VolumeX, X,
-  StepBack, StepForward, ZoomIn, ZoomOut,
+  StepBack, StepForward, Ungroup, ZoomIn, ZoomOut,
 } from 'lucide';
 
 const controls = {
   chevron: ChevronDown, pin: PinOff, 'pin-active': Pin, minus: Minus, square: Maximize,
   restore: Minimize, close: X, pen: Pencil, marker: Highlighter, eraser: Eraser, note: Type, shape: Shapes,
   'shape-style': Paintbrush,
-  palette: Palette, compress: Minimize2, website: Globe,
+  palette: Palette, compress: Minimize2, website: Globe, 'open-link': ArrowUpRight,
   'video-note': MessageSquarePlus,
   rectangle: RectangleHorizontal, ellipse: Circle, arrow: ArrowUpRight, folder: FolderOpen,
   save: Save, link: Link2, plus: Plus, 'add-media': ImagePlus, fit: Focus,
@@ -18,7 +18,7 @@ const controls = {
   'zoom-in': ZoomIn, 'zoom-out': ZoomOut,
   'hide-interface': PanelTopClose, 'show-interface': PanelTopOpen,
   search: Search, up: ChevronUp,
-  organization: PanelsTopLeft,
+  organization: PanelsTopLeft, group: Group, ungroup: Ungroup,
   'motion-review': Clapperboard,
   'board-health': ShieldCheck,
   more: Ellipsis, 'step-back': StepBack, 'step-forward': StepForward,

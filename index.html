@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' frame-media: https: http: data:; media-src frame-media: https: http:; frame-src http://127.0.0.1:*; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' frame-media: https: http: data: blob:; media-src frame-media: https: http:; frame-src http://127.0.0.1:*; base-uri 'none'; form-action 'none'; object-src 'none'">
   <meta name="referrer" content="same-origin">
   <title>Frame</title>
   <link rel="stylesheet" href="node_modules/nouislider/dist/nouislider.css">
@@ -19,6 +19,7 @@
   <script src="board-organization.js" defer></script>
   <script src="motion-review.js" defer></script>
   <script src="board-health.js" defer></script>
+  <script src="website-card.js" defer></script>
   <script src="renderer.js" defer></script>
 </head>
 <body>
@@ -138,6 +139,7 @@
       </div>
       <div id="text-options" class="ui-toolbar ui-popup tool-options" role="group" aria-label="Text options" hidden>
         <label class="tool-color-row">Text color <span class="tool-color"><input type="color" id="text-color" value="#f2f3eb"></span></label>
+        <label class="tool-color-row">Box color <span class="tool-color"><input type="color" id="note-fill" value="#202b00"></span></label>
       </div>
     </nav>
   </main>
@@ -153,6 +155,8 @@
         <button class="ui-menu-item" id="add-video-note" type="button" data-action="video-note-new" hidden><i data-icon="video-note"></i>Add note at playhead</button>
         <button class="ui-menu-item" id="review-single-motion" type="button" data-action="motion-review" hidden><i data-icon="motion-review"></i>Motion Review</button>
         <button class="ui-menu-item" id="compress-video" type="button" data-action="compress" hidden><i data-icon="compress"></i>Compress video</button>
+        <button class="ui-menu-item" id="group-selection" type="button" data-action="group" hidden><i data-icon="group"></i>Group <kbd class="ui-kbd menu-key" id="group-key">Ctrl G</kbd></button>
+        <button class="ui-menu-item" id="ungroup-selection" type="button" data-action="ungroup" hidden><i data-icon="ungroup"></i>Ungroup <kbd class="ui-kbd menu-key" id="ungroup-key">Ctrl Shift G</kbd></button>
         <button class="ui-menu-item" type="button" data-action="isolate"><i data-icon="fit"></i><span id="selection-isolation-label">Isolate selection</span></button>
         <div class="ui-separator" role="separator"></div>
         <button class="ui-menu-item" type="button" data-action="duplicate"><i data-icon="copy"></i>Duplicate <kbd class="ui-kbd menu-key" id="duplicate-key">Ctrl D</kbd></button>
@@ -178,11 +182,7 @@
     <header><h2 id="organizer-title">Organize board</h2><button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" type="button" data-action="dialog-close" aria-label="Close organizer"><i data-icon="close"></i></button></header>
     <section>
       <h3>Sections</h3>
-      <form class="board-tool-form" id="section-create">
-        <input class="ui-input ui-input--sm" name="name" placeholder="Section name" aria-label="Section name" maxlength="80" required>
-        <button class="ui-btn ui-btn--sm ui-btn--primary" type="submit">Group selection</button>
-      </form>
-      <p class="board-tool-hint" id="section-empty">Select references on the canvas to create a section.</p>
+      <button class="ui-btn ui-btn--sm ui-btn--outline" type="button" data-action="section-tool"><i data-icon="organization"></i>Draw section <kbd class="ui-kbd">Shift S</kbd></button>
       <ul class="board-tool-list" id="section-list"></ul>
     </section>
     <section>

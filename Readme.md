@@ -7,7 +7,7 @@ Frame là bảng tham chiếu đa phương tiện cho Windows, chạy trên Rust
 - Kéo thả tệp, kéo liên kết từ trình duyệt, dán bằng **Ctrl+V** hoặc chọn **Link**. Video công khai có thể phát trực tiếp trên canvas khi trang cho phép xem trước. Frame lấy tỷ lệ từ khung hình nguồn.
 - Dán link Pinterest hoặc kéo Pin công khai từ trình duyệt để thêm ảnh và video được Pinterest cung cấp cho xem trước. Menu chuột phải có **Open Pin on Pinterest** để mở nguồn.
 - Dán link bài đăng X hoặc kéo link từ trình duyệt. Với bài công khai có video, Frame tự tạo thẻ video và giữ link nguồn trong menu **Open on X**.
-- Dán URL trang web HTTPS hoặc chọn **Link → Website card** để Frame chụp phần đầu trang và hiện ngay trên thẻ. Nếu trang không tải được, thẻ hiện ảnh đại diện nếu có. Bấm **Open website** để mở và tương tác trong trình duyệt. Bản xem trước được tải lại khi mở board trong phiên khác.
+- Dán URL trang HTTPS để mở thẻ website. Auto detect giữ các trang có video nhúng dưới dạng website và nhận riêng URL video trực tiếp hoặc từ nền tảng hỗ trợ. Rê chuột lên thẻ để cuộn và bấm trong trang, hoặc bấm icon **Open link in browser** ở góc phải để mở trong trình duyệt. Kéo mép ngoài thẻ để di chuyển, giữ **Ctrl** khi cuộn để zoom canvas.
 - Xem ảnh, GIF, APNG, WebP động và video trực tiếp. Thẻ media có góc bo nhẹ. TIFF và PSD có thể tạo ảnh xem trước.
 - Chọn ảnh rồi dùng **Palette**. Frame lấy cả màu chủ đạo lẫn màu nhấn và lưu bộ màu cùng board. Bấm một màu để sao chép mã hex hoặc mở **Use palette colors** để dùng với công cụ vẽ. Bấm **Extract again** trong bảng màu để tính lại palette đã lưu. Với ảnh online, máy chủ cần cho phép trình duyệt đọc pixel.
 - Phát âm thanh ngay trên thẻ. Với mô hình glTF, GLB, OBJ, STL, PLY, FBX, 3MF hoặc USDZ tương thích, bấm **Orbit**, kéo để xoay và cuộn hoặc dùng nút zoom để phóng to mô hình. Bấm **Done** để quay về canvas.
@@ -15,14 +15,16 @@ Frame là bảng tham chiếu đa phương tiện cho Windows, chạy trên Rust
 - PDF, bảng tính, phông chữ, lưu trữ, ảnh HEIC và Camera RAW hiện dưới dạng thẻ tệp. Thẻ văn bản, Markdown, CSV và mã nguồn có đoạn xem trước ngắn. **Open file** mở tệp trong ứng dụng mặc định.
 - Kéo từ vùng trống để quét chọn. Giữ **Shift** để chọn thêm. **Ctrl+D** nhân bản vùng chọn. **Ctrl+Z** hoàn tác, **Ctrl+Shift+Z** làm lại.
 - Khi kéo thẻ, cụm thẻ hoặc Section đến gần thẻ khác, Frame hít theo mép hoặc tâm và hiện đường căn. Giữ **Alt** trong lúc kéo để di chuyển tự do.
+- Note đổi màu nền khi được chọn. Kéo một cạnh để chỉnh riêng chiều rộng hoặc chiều cao của khung chữ, hoặc kéo góc để thu phóng cả note theo tỷ lệ.
 - Nhấn **Ctrl+F** để tìm tên thẻ, tên file, URL, ghi chú và mốc video, có hoặc không dấu. Dùng **↑ / ↓** để duyệt và **Enter** để nhảy tới kết quả. Kết quả ghi chú video tạm dừng clip ở timestamp tương ứng.
-- Mở **Organize board** để gom các thẻ đang chọn thành một **Section** hoặc lưu vị trí và mức zoom trong **Saved views**. Kéo nhãn Section để di chuyển cả nhóm. Dùng **Ctrl+Shift+I** để chỉ hiện vùng chọn và **Esc** để khôi phục góc nhìn trước đó.
+- Dùng **Ctrl+G** để gom vùng chọn thành một nhóm và **Ctrl+Shift+G** để tách. **Ctrl+click** chọn riêng một thẻ trong nhóm.
+- Nhấn **Shift+S** rồi kéo một vùng trên canvas để tạo **Section**. Nhấp đúp tên để đổi tên, kéo nhãn để di chuyển cả vùng hoặc kéo cạnh để chỉnh kích thước. Kéo thẻ vào hoặc ra khỏi vùng để cập nhật thành viên. Mở **Organize board** để đi tới Section hoặc lưu góc nhìn trong **Saved views**. Dùng **Ctrl+Shift+I** để chỉ hiện vùng chọn và **Esc** để thoát.
 - Chọn một hoặc hai clip rồi mở **Motion Review** để tua, đổi tốc độ phát và đặt loop. Với hai clip, tua từng clip và bấm **Set sync point** để căn chung hai mốc. Bước từng frame dùng timestamp của video cục bộ tương thích.
 - Mở **Board Health** từ menu tên board để kiểm tra kích thước dự kiến của media nhúng, dung lượng file đã lưu, các link cần Internet và nguồn bị thiếu. Frame tự tạo bản khôi phục khi board có thay đổi. Sau khi mở một **Recovery copy**, lưu nó thành bản mới bằng **Save**.
 - Các thẻ vừa chọn được đưa lên lớp trên cùng theo thứ tự sẵn có của cụm. Thứ tự lớp được lưu trong board và có thể hoàn tác.
 - Khi thả chuột sau khi quét chọn, các video trong vùng chọn tự phát nếu đang thấy trên canvas. Cuộn chúng ra khỏi khung nhìn để tạm dừng, hoặc bỏ chọn để kết thúc phát theo vùng quét.
 - Thanh công cụ ngang có nhóm **Pen**, **Shape** và **Text**. Nhấn **P** để vẽ bút, **M** cho marker, **E** để quét xóa nét và hình, **S** để vẽ hình và **T** để bấm lên canvas rồi gõ ghi chú. Nhấn **V** hoặc **Esc** để trở về chế độ chọn thẻ.
-- Khi bật công cụ, hàng tuỳ chọn phía trên cho phép đổi màu và độ dày nét của Pen hoặc Marker. Chọn một ghi chú để đổi màu ngay trong hàng tuỳ chọn **Text**.
+- Khi bật công cụ, hàng tuỳ chọn phía trên cho phép đổi màu và độ dày nét của Pen hoặc Marker. Độ dày nét tính theo canvas, nhất quán giữa các mức zoom. Trong hàng tuỳ chọn **Text**, dùng **Text color** để đổi màu chữ và **Box color** để đổi nền note.
 - Bật **Shape** rồi bấm **Style** để đặt màu fill, màu viền và độ dày viền cho hình mới. Khi chọn một hình đã vẽ, nút **Edit shape style** chỉnh riêng hình đó.
 - Kéo chuột phải để di chuyển cửa sổ. Kéo chuột giữa hoặc giữ **Space** để di chuyển canvas. Cuộn hoặc giữ **Ctrl+Space** và kéo để thu phóng.
 - Chọn video rồi bấm **Loop** hoặc nhấp đúp để đặt hai mốc. Khả năng phát tệp phụ thuộc codec mà WebView2 hỗ trợ. Với video yêu cầu đăng nhập, có DRM hoặc bị giới hạn xem trước, thẻ video có nút **Open video page** để mở trang nguồn.

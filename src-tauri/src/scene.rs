@@ -23,7 +23,21 @@ pub fn board_organization(data: &Value, key: &str) -> Vec<Value> {
                 let scale = entry["scale"].as_f64()?.clamp(0.01, 8.0);
                 Some(json!({ "id": id, "name": name, "x": x, "y": y, "scale": scale }))
             } else {
-                Some(json!({ "id": id, "name": name }))
+                let mut section = json!({ "id": id, "name": name });
+                if let (Some(x), Some(y), Some(width), Some(height)) = (
+                    entry["box"]["x"].as_f64(),
+                    entry["box"]["y"].as_f64(),
+                    entry["box"]["width"].as_f64(),
+                    entry["box"]["height"].as_f64(),
+                ) {
+                    if [x, y, width, height].iter().all(|value| value.is_finite())
+                        && width > 0.0
+                        && height > 0.0
+                    {
+                        section["box"] = json!({"x":x,"y":y,"width":width,"height":height});
+                    }
+                }
+                Some(section)
             }
         })
         .collect()
@@ -371,12 +385,20 @@ pub fn items(
                 }
             }
             if kind == Some("text") {
-                if let Some(color) = entry["textColor"].as_str().filter(|color| {
-                    color.len() == 7
-                        && color.starts_with('#')
-                        && color[1..].bytes().all(|ch| ch.is_ascii_hexdigit())
-                }) {
-                    result["textColor"] = json!(color);
+                for field in ["textColor", "noteFill"] {
+                    if let Some(color) = entry[field].as_str().filter(|color| {
+                        color.len() == 7
+                            && color.starts_with('#')
+                            && color[1..].bytes().all(|ch| ch.is_ascii_hexdigit())
+                    }) {
+                        result[field] = json!(color);
+                    }
+                }
+                if let Some(size) = entry["textSize"]
+                    .as_f64()
+                    .filter(|size| size.is_finite() && *size > 0.0)
+                {
+                    result["textSize"] = json!(size);
                 }
             }
             if result["type"] == "image" {
@@ -396,11 +418,13 @@ pub fn items(
                     result["palette"] = json!(colors);
                 }
             }
-            if let Some(id) = entry["sectionId"]
-                .as_str()
-                .and_then(|id| Uuid::parse_str(id).ok())
-            {
-                result["sectionId"] = json!(id.to_string());
+            for field in ["sectionId", "groupId"] {
+                if let Some(id) = entry[field]
+                    .as_str()
+                    .and_then(|id| Uuid::parse_str(id).ok())
+                {
+                    result[field] = json!(id.to_string());
+                }
             }
             for dimension in ["x", "y", "width", "height"] {
                 if let Some(number) = entry

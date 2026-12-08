@@ -355,9 +355,6 @@ async fn resolve_link(
                 }
                 let document = scraper::Html::parse_document(&String::from_utf8_lossy(&bytes));
                 let metadata = website_metadata(&document);
-                if hint != Some("website") && metadata.video {
-                    return Ok(describe(original.as_str(), Some("webvideo"), None));
-                }
                 title = metadata.title;
                 thumbnail = metadata
                     .thumbnail
@@ -815,6 +812,19 @@ async fn frame_request(
                 website_preview::capture(app, input(&payload, "link")).await?
             ))
         }
+        #[cfg(windows)]
+        "website-live-open" => {
+            if state.closing.load(Ordering::Relaxed) {
+                return Err("The Frame canvas is closing.".into());
+            }
+            website_preview::open_live(app, &payload).await?;
+            Ok(Value::Null)
+        }
+        #[cfg(windows)]
+        "website-live-control" => {
+            website_preview::control_live(app, &payload).await?;
+            Ok(Value::Null)
+        }
         "open-website" => {
             let url = web_url(input(&payload, "link")).ok_or("Enter a valid website URL.")?;
             open::that_detached(url.as_str()).map_err(err)?;
@@ -880,6 +890,20 @@ fn player_server() -> Result<String, String> {
         }
     });
     Ok(format!("http://{address}"))
+}
+
+#[tauri::command]
+async fn website_frame(window: WebviewWindow, id: u32) -> Result<tauri::ipc::Response, String> {
+    if window.label() != "main" {
+        return Err("Unavailable outside the Frame canvas.".into());
+    }
+    #[cfg(windows)]
+    return website_preview::live_frame(window.app_handle(), id).await;
+    #[cfg(not(windows))]
+    {
+        let _ = id;
+        Err("Interactive website previews are available on Windows.".into())
+    }
 }
 
 fn main() {
@@ -965,7 +989,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             frame_request,
             transfers::write_media_chunk,
-            web_video::start_web_video
+            web_video::start_web_video,
+            website_frame
         ])
         .build(tauri::generate_context!())
         .expect("Frame could not start");

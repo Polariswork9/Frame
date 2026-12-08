@@ -14,6 +14,90 @@ function createBoardOrganization({ panel, layer, exitButton, view, getItems, get
     return getItems().filter(item => item.sectionId === id && !item.node.hidden);
   }
 
+  const sectionById = id => sections.find(section => section.id === id);
+
+  function updateSection(id, changes) {
+    sections = sections.map(section => section.id === id ? { ...section, ...changes } : section);
+    invalidate();
+  }
+
+  function contains(box, item) {
+    if (!box) return false;
+    const x = item.x + item.width / 2;
+    const y = item.y + item.height / 2;
+    return x >= box.x && y >= box.y && x <= box.x + box.width && y <= box.y + box.height;
+  }
+
+  function assignPosition(item) {
+    let target;
+    let area = Infinity;
+    for (const section of sections) {
+      if (!contains(section.box, item)) continue;
+      const size = section.box.width * section.box.height;
+      if (size > area) continue;
+      target = section;
+      area = size;
+    }
+    if (target || sectionById(item.sectionId)?.box) item.sectionId = target?.id;
+    invalidate();
+  }
+
+  function refreshMembers(id) {
+    const box = sectionById(id)?.box;
+    for (const item of getItems()) {
+      if (!item.node.hidden && (item.sectionId === id || contains(box, item))) assignPosition(item);
+    }
+  }
+
+  function createSection(box) {
+    const before = history();
+    let index = sections.length + 1;
+    while (sections.some(section => section.name === 'Section ' + index)) index++;
+    const section = { id: crypto.randomUUID(), name: 'Section ' + index, box };
+    sections = [...sections, section];
+    const inside = getItems().filter(item => !item.node.hidden && contains(box, item));
+    inside.forEach(item => { item.sectionId = section.id; });
+    select(inside);
+    changed(before);
+    requestAnimationFrame(() => editName(section.id));
+  }
+
+  function editName(id) {
+    const section = sectionById(id);
+    const marker = markers.get(id);
+    if (!section || !marker || marker.querySelector('input')) return;
+    const handle = marker.firstElementChild;
+    const input = document.createElement('input');
+    input.className = 'ui-input ui-input--sm section-name';
+    input.value = section.name;
+    input.maxLength = 80;
+    input.setAttribute('aria-label', 'Section name');
+    let editing = true;
+    const finish = save => {
+      if (!editing) return;
+      editing = false;
+      handle.hidden = false;
+      input.remove();
+      const name = input.value.trim();
+      if (!save || !name || name === section.name) return;
+      const before = history();
+      updateSection(id, { name });
+      changed(before);
+    };
+    input.addEventListener('blur', () => finish(true), { once: true });
+    input.addEventListener('keydown', event => {
+      if (event.key !== 'Enter' && event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      finish(event.key === 'Enter');
+      handle.focus();
+    });
+    handle.hidden = true;
+    marker.append(input);
+    input.focus({ preventScroll: true });
+    input.select();
+  }
+
   function renderSections() {
     frame = 0;
     const visibleGroups = new Map();
@@ -32,7 +116,7 @@ function createBoardOrganization({ panel, layer, exitButton, view, getItems, get
     const current = new Set();
     for (const section of sections) {
       const bounds = visibleGroups.get(section.id);
-      if (!bounds) continue;
+      if (!bounds && (!section.box || isolation)) continue;
       current.add(section.id);
       let marker = markers.get(section.id);
       if (!marker) {
@@ -42,19 +126,29 @@ function createBoardOrganization({ panel, layer, exitButton, view, getItems, get
         handle.type = 'button';
         handle.className = 'ui-btn ui-btn--sm ui-btn--outline section-handle';
         handle.dataset.section = section.id;
-        handle.addEventListener('click', () => select(members(section.id)));
+        handle.title = 'Drag to move · Double-click to rename';
+        handle.addEventListener('click', event => { if (!event.detail) select(members(section.id)); });
+        handle.addEventListener('keydown', event => {
+          if (event.key === 'F2') { event.preventDefault(); editName(section.id); }
+        });
         marker.append(handle);
         layer.append(marker);
         markers.set(section.id, marker);
       }
       if (marker.firstElementChild.textContent !== section.name) marker.firstElementChild.textContent = section.name;
+      if (section.box && marker.childElementCount === 1) {
+        for (const edge of ['n', 'e', 's', 'w']) {
+          const grip = document.createElement('span');
+          grip.className = 'section-edge resize-edge resize-' + edge;
+          grip.dataset.sectionEdge = edge;
+          grip.dataset.section = section.id;
+          marker.append(grip);
+        }
+      }
       const padding = 12 / view.scale;
-      Object.assign(marker.style, {
-        left: (bounds.left - padding) + 'px',
-        top: (bounds.top - padding) + 'px',
-        width: (bounds.right - bounds.left + 2 * padding) + 'px',
-        height: (bounds.bottom - bounds.top + 2 * padding) + 'px',
-      });
+      const box = section.box || { x: bounds.left - padding, y: bounds.top - padding,
+        width: bounds.right - bounds.left + 2 * padding, height: bounds.bottom - bounds.top + 2 * padding };
+      Object.assign(marker.style, { left: box.x + 'px', top: box.y + 'px', width: box.width + 'px', height: box.height + 'px' });
     }
     for (const [id, marker] of markers) {
       if (current.has(id)) continue;
@@ -129,26 +223,19 @@ function createBoardOrganization({ panel, layer, exitButton, view, getItems, get
   function renderLists() {
     sectionList.replaceChildren(...sections.map(section => {
       const group = getItems().filter(item => item.sectionId === section.id);
-      const assign = button('Add selected', () => {
-        const before = history();
-        getSelection().forEach(item => { item.sectionId = section.id; });
-        changed(before);
-        renderLists();
-      });
-      assign.hidden = ![...getSelection()].some(item => item.sectionId !== section.id);
       const go = button('Go to', () => {
         panel.close();
         exitIsolation();
         select(group);
-        fit(group);
+        fit(section.box ? [section.box] : group);
       });
-      go.disabled = !group.length;
+      go.disabled = !group.length && !section.box;
       return row(section, name => {
         const before = history();
         sections = sections.map(entry => entry.id === section.id ? { ...entry, name } : entry);
         section = { ...section, name };
         changed(before);
-      }, [go, assign, button('Dissolve', () => {
+      }, [go, button('Remove', () => {
         const before = history();
         sections = sections.filter(entry => entry.id !== section.id);
         group.forEach(item => { item.sectionId = undefined; });
@@ -175,23 +262,8 @@ function createBoardOrganization({ panel, layer, exitButton, view, getItems, get
       changed(before);
       renderLists();
     })])));
-    panel.querySelector('#section-empty').hidden = Boolean(getSelection().size);
   }
 
-  panel.querySelector('#section-create').addEventListener('submit', event => {
-    event.preventDefault();
-    const selection = getSelection();
-    const input = event.currentTarget.elements.name;
-    const name = input.value.trim();
-    if (!selection.size || !name) return;
-    const before = history();
-    const section = { id: crypto.randomUUID(), name };
-    sections = [...sections, section];
-    selection.forEach(item => { item.sectionId = section.id; });
-    input.value = '';
-    changed(before);
-    renderLists();
-  });
   panel.querySelector('#view-create').addEventListener('submit', event => {
     event.preventDefault();
     const input = event.currentTarget.elements.name;
@@ -209,7 +281,6 @@ function createBoardOrganization({ panel, layer, exitButton, view, getItems, get
 
   return {
     open() {
-      panel.querySelector('#section-create').hidden = !getSelection().size;
       const isolate = panel.querySelector('#organizer-isolate');
       isolate.disabled = !isolation && !getSelection().size;
       isolate.textContent = isolation ? 'Show all' : 'Isolate selection';
@@ -229,6 +300,10 @@ function createBoardOrganization({ panel, layer, exitButton, view, getItems, get
     },
     restoreItemVisibility(item) { item.node.hidden = !visible(item); },
     hasSection: id => sections.some(section => section.id === id),
+    hasFixedSections: () => sections.some(section => section.box),
+    sectionBox: id => sectionById(id)?.box,
+    updateBox: (id, box) => updateSection(id, { box }),
+    createSection, editName, assignPosition, refreshMembers,
     cameraForSave: () => isolation?.camera || view,
     invalidate, members, exitIsolation, toggleIsolation,
   };
