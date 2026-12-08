@@ -582,6 +582,20 @@ function paintDrawing(item) {
   });
 }
 
+const pinterestPinPath = /^\/pin\/(?:[^/?#]+--)?\d{5,25}(?:[/?#]|$)/;
+function isPinterestLink(link) {
+  if (!/^https?:\/\//i.test(link || '')) return false;
+  const url = URL.parse(link);
+  if (!url) return false;
+  const { hostname, pathname } = url;
+  if (hostname === 'pin.it' || hostname === 'www.pin.it') return pathname.length > 1;
+  if (hostname === 'assets.pinterest.com' && pathname === '/ext/embed.html') {
+    return /^\d{5,25}$/.test(url.searchParams.get('id') || '');
+  }
+  return /(?:^|\.)pinterest\.(?:com(?:\.au|\.br|\.mx)?|co\.uk|ca|de|fr|it|es|jp)$/.test(hostname)
+    && pinterestPinPath.test(pathname);
+}
+
 function showMediaError(item, detail) {
   if (isVideo(item)) {
     item.videoFailed = true;
@@ -596,12 +610,23 @@ function showMediaError(item, detail) {
   const context = document.createElement('small');
   context.textContent = detail || item.name;
   error.replaceChildren(title, context);
-  if (usesVideoCanvas(item)) {
-    item.node.querySelector('.video-loading')?.remove();
+  const pin = api.openWebsite && isPinterestLink(item.path);
+  const hasPoster = pin && item.poster?.naturalWidth;
+  if (usesVideoCanvas(item)) item.node.querySelector('.video-loading')?.remove();
+  if (pin || usesVideoCanvas(item)) {
     const open = document.createElement('button');
     open.className = 'ui-btn ui-btn--sm ui-btn--outline button preview-button';
-    open.textContent = 'Open video page';
-    open.addEventListener('click', () => showVideoPreview(item));
+    open.textContent = pin ? 'Open Pin' : 'Open video page';
+    open.addEventListener('click', () => {
+      if (pin) api.openWebsite(item.path).catch(err => toast(String(err)));
+      else showVideoPreview(item);
+    });
+    if (hasPoster) {
+      item.poster.hidden = false;
+      error.classList.add('poster-error');
+      open.title = detail || 'Open on Pinterest';
+      error.replaceChildren();
+    }
     error.append(open);
   } else if (api.openLocalFile && item.src?.startsWith('http://asset.localhost/')) {
     error.append(fileOpenButton(item));
@@ -884,6 +909,7 @@ function failVideoCanvas(item, message) {
       canvas.getContext('2d').drawImage(bitmap, 0, 0);
       const firstFrame = !item.videoHasFrame;
       item.videoHasFrame = true;
+      if (item.poster) item.poster.hidden = true;
       clearTimeout(item.videoLoadTimeout);
       item.node.querySelector('.video-loading')?.remove();
       if (firstFrame) syncVideoPlayback(item);
@@ -980,6 +1006,22 @@ function addItem(data, position, id = ++nextID) {
     loading.setAttribute('role', 'status');
     loading.textContent = 'Hover to preview';
     node.append(loading);
+    if (item.thumbnail) {
+      const poster = document.createElement('img');
+      item.poster = poster;
+      poster.alt = '';
+      poster.hidden = true;
+      poster.className = 'web-video-poster';
+      poster.referrerPolicy = 'no-referrer';
+      poster.addEventListener('load', () => {
+        if (item.videoHasFrame || item.videoFailed) return;
+        initialMediaSize(item, poster.naturalWidth, poster.naturalHeight);
+        poster.hidden = false;
+        loading.classList.add('has-poster');
+      }, { once: true });
+      node.insertBefore(poster, loading);
+      poster.src = item.thumbnail;
+    }
   } else if (item.type === 'youtube') {
     media.title = item.name;
     media.sandbox = 'allow-scripts allow-same-origin allow-presentation';
@@ -1003,6 +1045,7 @@ function addItem(data, position, id = ++nextID) {
       media.muted = true;
       media.loop = item.loopEnabled;
       media.playsInline = true;
+      if (item.thumbnail) media.poster = item.thumbnail;
       trackNativeSound(item, media);
       media.addEventListener('loadedmetadata', () => {
         item.duration = media.duration;
@@ -1058,7 +1101,9 @@ function referenceSnapshot(item) {
     loopPairs, activeLoopPair, loopEnabled, videoNotes, textColor } = item;
   return { type, path, x, y, width, height, points, stroke, lineWidth, opacity, shape, fill, outline,
     loopPairs, activeLoopPair, loopEnabled, videoNotes, textColor,
-    ...(type === 'website' && { name: item.name, thumbnail: item.thumbnail }) };
+    ...(type === 'website' && { name: item.name, thumbnail: item.thumbnail }),
+    ...((type === 'image' || isVideo(item)) && isPinterestLink(path) &&
+      { name: item.name, src: item.src, thumbnail: item.thumbnail }) };
 }
 
 function mountWebsite(item) {
@@ -1090,7 +1135,7 @@ function mountWebsite(item) {
   host.textContent = host.title = domain;
   const button = document.createElement('button');
   button.className = 'ui-btn ui-btn--sm ui-btn--outline';
-  button.textContent = 'Open website';
+  button.textContent = isPinterestLink(item.path) ? 'Open Pin' : 'Open website';
   button.addEventListener('click', () => api.openWebsite(item.path).catch(error => toast(String(error))));
   item.media.append(preview, title, host, button);
 }
@@ -1672,6 +1717,7 @@ board.addEventListener('contextmenu', event => {
   api.menu('item', {
     x: event.clientX, y: event.clientY, selected: selected.size > 0,
     video: isVideo(single), note: single?.type === 'text', image: single?.type === 'image', compress: canCompress(single),
+    pinterest: Boolean(api.openWebsite && isPinterestLink(single?.path)),
   });
 });
 const isVideo = item => ['video', 'youtube', 'tiktok', 'webvideo'].includes(item?.type);
@@ -2574,7 +2620,8 @@ async function run(action, value) {
         const files = value.files;
         const links = value.links || [];
         let skipped = 0;
-        if (files.length) {
+        const pin = links.some(link => isPinterestLink(link.url));
+        if (files.length && (!pin || files.some(file => typeof file === 'string' || file.type.startsWith('video/')))) {
           const result = await api.dropFiles(files);
           if (result.board && !await open(result.board)) break;
           addGroup(result.items, value.point);
@@ -2595,6 +2642,7 @@ async function run(action, value) {
         break;
       }
       case 'link': showLinkEditor(); break;
+      case 'open-pin': if (api.openWebsite && isPinterestLink(single?.path)) await api.openWebsite(single.path); break;
       case 'note-edit': if (single?.type === 'text' && !editingNote) editNote(single); break;
       case 'undo': restoreHistory(undoStack, redoStack); break;
       case 'redo': restoreHistory(redoStack, undoStack); break;
@@ -2772,6 +2820,14 @@ function droppedLinks(transfer) {
       return [];
     }
   }))];
+  let pin = links.find(isPinterestLink);
+  if (!pin && pinterestPinPath.test(href || '')) {
+    const source = fragment.content.querySelector('img[src], video[src], video[poster]');
+    const cdn = [source?.getAttribute('src'), source?.getAttribute('poster'), ...links]
+      .some(link => /^https:\/\/(i|v1)\.pinimg\.com\//i.test(link || ''));
+    if (cdn) pin = new URL(href, 'https://www.pinterest.com/').href;
+  }
+  if (pin) return [{ url: pin, type: fragment.content.querySelector('video') ? 'webvideo' : undefined }];
   const post = links.find(link => {
     const { hostname, pathname } = new URL(link);
     const host = hostname.replace(/^(www|m)\./, '');

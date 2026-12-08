@@ -31,7 +31,7 @@ pub struct Media {
 }
 
 impl Media {
-    fn new(kind: &str, path: impl Into<String>, name: impl Into<String>) -> Self {
+    pub(crate) fn new(kind: &str, path: impl Into<String>, name: impl Into<String>) -> Self {
         Self {
             kind: kind.to_owned(),
             path: path.into(),
@@ -308,6 +308,10 @@ pub fn items(
         .iter()
         .filter_map(|entry| {
             let kind = entry.get("type").and_then(Value::as_str);
+            let pin = entry["path"]
+                .as_str()
+                .and_then(|path| crate::pinterest::saved_pin(entry, path));
+            let is_pin = pin.is_some();
             let media = match kind {
                 Some("drawing")
                     if entry
@@ -317,14 +321,17 @@ pub fn items(
                 {
                     None
                 }
-                _ => Some(describe(entry.get("path")?.as_str()?, kind, directory)?),
+                _ => {
+                    let path = entry.get("path")?.as_str()?;
+                    Some(pin.or_else(|| describe(path, kind, directory))?)
+                }
             };
             let mut result = if let Some(media) = &media {
                 json!(media)
             } else {
                 entry.clone()
             };
-            if kind == Some("website") {
+            if kind == Some("website") && !is_pin {
                 if let Some(name) = entry["name"].as_str().filter(|name| !name.is_empty()) {
                     result["name"] = json!(name.chars().take(200).collect::<String>());
                 }

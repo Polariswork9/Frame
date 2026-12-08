@@ -1,6 +1,6 @@
 [package]
 name = "frame"
-version = "2.2.2"
+version = "2.2.3"
 description = "Desktop reference board for mixed media"
 edition = "2024"
 
@@ -18,7 +18,7 @@ rfd = "0.17"
 arboard = "3"
 png = "0.18"
 tiny_http = "0.12"
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["gzip", "rustls-tls"] }
 scraper = { version = "0.25", default-features = false }
 open = "5"
 image = { version = "0.25", default-features = false, features = ["tiff", "png"] }

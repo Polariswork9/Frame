@@ -2,6 +2,7 @@
 
 mod board_bundle;
 mod model_assets;
+mod pinterest;
 mod scene;
 mod transfers;
 mod web_video;
@@ -241,6 +242,9 @@ async fn resolve_link(
     let Some(mut url) = web_url(link.trim()) else {
         return Ok(None);
     };
+    if pinterest::is_pin_link(&url) {
+        return Ok(Some(pinterest::resolve(&state.client, url, hint).await));
+    }
     if hint == Some("webvideo") {
         if let Some(media) =
             describe(url.as_str(), None, None).filter(|media| media.kind == "video")
@@ -496,6 +500,9 @@ fn popup(window: &WebviewWindow, state: &Runtime, value: &Value) -> Result<(), S
         }
         if options["image"].as_bool() == Some(true) {
             menu = menu.text("palette", "Extract color palette…");
+        }
+        if options["pinterest"].as_bool() == Some(true) {
+            menu = menu.text("open-pin", "Open Pin on Pinterest");
         }
         if options["note"].as_bool() == Some(true) {
             menu = menu.text("note-edit", "Edit note…");

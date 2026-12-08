@@ -175,7 +175,9 @@ i[data-icon] > svg.lucide { display: block; width: var(--frame-icon-size); heigh
 .reference :is(img, video, iframe, .web-video-canvas, .mixed-card, .model-canvas, .error-panel) { border-radius: inherit; }
 .reference img, .reference video { object-fit: contain; }
 .reference .web-video-canvas { background: var(--ui-surface-2); }
+.reference .web-video-poster { position: absolute; inset: 0; }
 .video-loading { position: absolute; inset: 0; display: grid; place-items: center; color: var(--ui-fg-muted); pointer-events: none; font-size: var(--ui-text-xs); }
+.video-loading.has-poster { opacity: 0; }
 .mixed-card { height: 100%; overflow: hidden; display: grid; align-content: start; gap: var(--ui-space-1); padding: var(--ui-pad); }
 .mixed-card strong, .mixed-card small { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mixed-card small { color: var(--ui-fg-muted); font-size: var(--ui-text-xs); }
@@ -249,6 +251,12 @@ i[data-icon] > svg.lucide { display: block; width: var(--frame-icon-size); heigh
 .reference .error-panel { display: grid; place-content: center; text-align: center; gap: var(--ui-space-2); height: 100%; padding: var(--ui-pad-sm); overflow: hidden; }
 .error-panel small { color: var(--ui-fg-muted); overflow-wrap: anywhere; }
 .error-panel .preview-button { justify-self: center; }
+.reference .poster-error {
+  position: absolute; inset: 0; place-content: end center;
+  background: linear-gradient(transparent 45%, #000b); border: 0; box-shadow: none;
+  padding: var(--ui-space-2); pointer-events: none;
+}
+.poster-error .preview-button { background: var(--ui-surface); pointer-events: auto; }
 .reference.selected { outline: calc(1.5px / var(--scale)) solid var(--ui-primary); outline-offset: calc(2px / var(--scale)); }
 .note-body { height: 100%; background: var(--ui-primary-soft); color: var(--ui-fg); border-radius: var(--ui-radius-box); padding: .75em; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.35; font-weight: var(--ui-weight-medium); }
 .note-body[contenteditable] { cursor: text; user-select: text; touch-action: auto; outline: none; }

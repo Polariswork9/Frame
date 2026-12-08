@@ -14,7 +14,7 @@ use tauri::{
     ipc::{Channel, Response},
 };
 
-use crate::{err, input, scene};
+use crate::{err, input, pinterest, scene};
 
 #[cfg(windows)]
 use {webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_8, windows_core::Interface};
@@ -40,11 +40,16 @@ fn label(id: u32) -> String {
     format!("web-video-canvas-{id}")
 }
 
-fn page(link: &str) -> Result<(url::Url, scene::Media), String> {
+fn page(link: &str) -> Result<(url::Url, scene::Media, &'static str), String> {
     let media = scene::describe(link, Some("webvideo"), None)
         .filter(|media| matches!(media.kind.as_str(), "youtube" | "tiktok" | "webvideo"))
         .ok_or("Choose a public video URL.")?;
     let original = scene::web_url(&media.path).ok_or("Invalid video URL.")?;
+    if let Some(id) = pinterest::pin_id(&original) {
+        let mut media = media;
+        media.video_id = Some(id.clone());
+        return Ok((pinterest::video_embed(&id), media, "pinterest"));
+    }
     let url = match media.kind.as_str() {
         "tiktok" => scene::tiktok_page(&media).ok_or("Invalid TikTok video URL.")?,
         "youtube" => {
@@ -62,7 +67,12 @@ fn page(link: &str) -> Result<(url::Url, scene::Media), String> {
             .map(|(_, page)| page)
             .unwrap_or(original),
     };
-    Ok((url, media))
+    let provider = match media.kind.as_str() {
+        "tiktok" => "tiktok",
+        "youtube" => "youtube",
+        _ => "webvideo",
+    };
+    Ok((url, media, provider))
 }
 
 fn allowed(url: &url::Url, provider: &str) -> bool {
@@ -78,6 +88,7 @@ fn allowed(url: &url::Url, provider: &str) -> bool {
             url.host_str(),
             Some("www.youtube.com" | "m.youtube.com" | "youtube.com" | "consent.youtube.com")
         ),
+        "pinterest" => url.host_str() == Some(pinterest::EMBED_HOST),
         _ => true,
     }
 }
@@ -99,8 +110,8 @@ pub async fn start_web_video(
     if let Some(existing) = app.get_webview_window(&label(id)) {
         return script(&existing, "show", &Value::Null);
     }
-    let (url, media) = page(&link)?;
-    let config = json!({"provider":media.kind,"postId":media.video_id,"playing":playing,"time":time.max(0.0),"muted":muted});
+    let (url, media, provider) = page(&link)?;
+    let config = json!({"provider":provider,"postId":media.video_id,"playing":playing,"time":time.max(0.0),"muted":muted});
     let initialization = format!(
         "{}\nstartFrameVideo({config});",
         include_str!("web-video-page.js")
@@ -109,7 +120,7 @@ pub async fn start_web_video(
         .inner_size(940.0,700.0).visible(false).skip_taskbar(true).decorations(false).focused(false)
         .data_directory(app.path().app_local_data_dir().map_err(err)?.join("tiktok-webview"))
         .additional_browser_args("--disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --autoplay-policy=no-user-gesture-required")
-        .on_navigation(move |url| allowed(url, &media.kind))
+        .on_navigation(move |url| allowed(url, provider))
         .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
         .initialization_script(initialization).build().map_err(err)?;
     if let Err(error) = attach_frame_channel(&source, window.clone(), id, frames) {
@@ -259,7 +270,7 @@ pub fn control(app: &AppHandle, payload: &Value) -> Result<(), String> {
 }
 
 pub fn open_panel(app: &AppHandle, link: &str) -> Result<(), String> {
-    let (url, media) = page(link)?;
+    let (url, media, _) = page(link)?;
     let url = scene::web_url(&media.path)
         .filter(scene::public_video_url)
         .unwrap_or(url);
