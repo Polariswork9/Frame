@@ -1438,7 +1438,7 @@ function closeVideoPlayer(item) {
   });
 }
 
-const mediaObserver = new IntersectionObserver((entries, observer) => {
+const mediaObserver = new IntersectionObserver(entries => {
   for (const entry of entries) {
     const item = entry.target.reference;
     if (!item.node.isConnected) continue;
@@ -1448,10 +1448,12 @@ const mediaObserver = new IntersectionObserver((entries, observer) => {
       continue;
     }
     if (item.type === 'model') {
-      if (visible) {
-        observer.unobserve(item.node);
+      item.modelVisible = visible;
+      if (visible && !item.modelMounted) {
+        item.modelMounted = true;
         mountModelCard(item);
       }
+      item.setModelVisible?.(visible && !document.hidden);
       continue;
     }
     item.videoVisible = visible;
@@ -1580,7 +1582,10 @@ function syncNativeVideoSource(item, visible) {
 
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) parkedVideoPlayers.forEach((_, item) => closeVideoPlayer(item));
-  items.forEach(syncVideoPlayback);
+  for (const item of items) {
+    item.setModelVisible?.(item.modelVisible && !document.hidden);
+    syncVideoPlayback(item);
+  }
 });
 
 function removeReference(item) {
@@ -2056,6 +2061,9 @@ function mountModelCard(item) {
     .then(model => {
       if (!model || !item.node.isConnected) { model?.dispose(); return; }
       item.disposeMedia = model.dispose;
+      item.setModelVisible = model.setVisible;
+      if (model.setVisible) model.setVisible(item.modelVisible && !document.hidden);
+      else mediaObserver.unobserve(item.node);
       item.setOrbit = enabled => {
         model.setOrbit(enabled);
         orbit.setAttribute('aria-pressed', String(enabled));
@@ -2084,6 +2092,7 @@ function mountModelCard(item) {
       }
       actions.hidden = false;
     }).catch(() => {
+      mediaObserver.unobserve(item.node);
       if (item.node.isConnected) showMediaError(item, 'This model or a linked asset could not be loaded.');
     });
 }

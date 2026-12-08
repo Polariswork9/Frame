@@ -1,4 +1,4 @@
-import { AmbientLight, Box3, DirectionalLight, FileLoader, Group, LoaderUtils, LoadingManager, Mesh, MeshStandardMaterial, PerspectiveCamera, Scene, Vector3, WebGLRenderer } from 'three';
+import { AmbientLight, AnimationMixer, Box3, DirectionalLight, FileLoader, Group, LoaderUtils, LoadingManager, Mesh, MeshStandardMaterial, PerspectiveCamera, Scene, Vector3, WebGLRenderer } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
@@ -12,8 +12,7 @@ import { USDLoader } from 'three/addons/loaders/USDLoader.js';
 let renderer;
 const material = () => new MeshStandardMaterial({ color: 0xb5c99d, metalness: .12, roughness: .62 });
 
-async function loadModel(src, path, localAsset) {
-  const extension = path.split('?')[0].split('.').pop().toLowerCase();
+async function loadModel(src, path, localAsset, extension) {
   const manager = new LoadingManager();
   const marker = 'frame-model-local:';
   const isLocal = /^([a-z]:[\\/]|\\\\)/i.test(path);
@@ -63,7 +62,13 @@ async function loadModel(src, path, localAsset) {
   if (extension === 'fbx') {
     const loader = new FBXLoader(manager);
     if (isLocal) loader.setResourcePath(marker);
-    return loader.loadAsync(src);
+    const texturesReady = new Promise(resolve => { manager.onLoad = resolve; });
+    // Track this parse even when FileLoader reuses another card's in-flight request.
+    manager.itemStart(src);
+    const model = await loader.loadAsync(src).finally(() => manager.itemEnd(src));
+    await texturesReady;
+    repairFbxMaterials(model);
+    return model;
   }
   if (extension === '3mf') return new ThreeMFLoader(manager).loadAsync(src);
   if (extension === 'usdz') return new USDLoader(manager).loadAsync(src);
@@ -73,9 +78,31 @@ async function loadModel(src, path, localAsset) {
   return new Mesh(geometry, material());
 }
 
+function repairFbxMaterials(model) {
+  const materials = new Set();
+  model.traverse(child => {
+    for (const material of [child.material].flat()) {
+      if (material) materials.add(material);
+    }
+  });
+  for (const material of materials) {
+    // A black FBX diffuse tint masks even a successfully loaded color map.
+    if (material.map && material.color?.getHex() === 0) {
+      material.color.set(material.map.image ? 0xffffff : 0xa0a0a0);
+    }
+    for (const [key, value] of Object.entries(material)) {
+      if (value?.isTexture && !value.image) {
+        material[key] = null;
+        value.dispose();
+      }
+    }
+  }
+}
+
 function disposeObject(object) {
   object.traverse(child => {
     child.geometry?.dispose();
+    child.skeleton?.dispose();
     for (const material of [child.material].flat().filter(Boolean)) {
       for (const value of Object.values(material)) if (value?.isTexture) value.dispose();
       material.dispose();
@@ -84,16 +111,28 @@ function disposeObject(object) {
 }
 
 export async function mountModel(canvas, src, path, localAsset) {
-  const model = await loadModel(src, path, localAsset);
+  const extension = path.split('?')[0].split('.').pop().toLowerCase();
+  const model = await loadModel(src, path, localAsset, extension);
   if (!canvas.isConnected) { disposeObject(model); return null; }
+  const clip = extension === 'fbx' ? model.animations.find(clip => clip.duration > 0 && clip.tracks.length) : null;
+  const mixer = clip ? new AnimationMixer(model) : null;
+  if (mixer) {
+    mixer.clipAction(clip).play();
+    mixer.update(0);
+    model.updateMatrixWorld(true);
+    model.traverse(child => {
+      if (child.isSkinnedMesh) child.frustumCulled = false;
+    });
+  }
   const bounds = new Box3().setFromObject(model);
   if (bounds.isEmpty()) { disposeObject(model); throw new Error('Model contains no visible geometry.'); }
   const center = bounds.getCenter(new Vector3());
   const size = bounds.getSize(new Vector3());
   const root = new Group();
   root.add(model);
-  const scale = 2.8 / Math.max(size.x, size.y, size.z);
-  model.position.sub(center);
+  const scale = 2.8 / (Math.max(size.x, size.y, size.z) || 1);
+  // Center the preview without changing transforms that animation tracks can write.
+  root.position.copy(center).multiplyScalar(-scale);
   root.scale.setScalar(scale);
   const scene = new Scene();
   scene.add(root, new AmbientLight(0xe9f1d9, 2.2));
@@ -112,11 +151,19 @@ export async function mountModel(canvas, src, path, localAsset) {
   renderer ||= new WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
 
   let queued = 0;
+  let playing = false;
+  let lastFrame;
   const schedule = () => {
     if (queued) return;
-    queued = requestAnimationFrame(() => {
+    queued = requestAnimationFrame(time => {
       queued = 0;
       if (!canvas.isConnected) return;
+      if (playing) {
+        const delta = Math.min((time - (lastFrame ?? time)) / 1000, 0.1);
+        mixer.update(delta);
+        lastFrame = time;
+        schedule();
+      }
       const width = Math.max(1, Math.min(canvas.clientWidth, 920));
       const height = Math.max(1, Math.min(canvas.clientHeight, 920));
       camera.aspect = width / height;
@@ -139,6 +186,11 @@ export async function mountModel(canvas, src, path, localAsset) {
   controls.addEventListener('change', schedule);
   schedule();
   return {
+    setVisible: mixer && (visible => {
+      playing = visible;
+      if (playing) schedule();
+      else lastFrame = undefined;
+    }),
     setOrbit(enabled) {
       controls.enabled = enabled;
       canvas.classList.toggle('orbiting', enabled);
@@ -151,6 +203,10 @@ export async function mountModel(canvas, src, path, localAsset) {
       if (queued) cancelAnimationFrame(queued);
       observer.disconnect();
       controls.dispose();
+      if (mixer) {
+        mixer.stopAllAction();
+        mixer.uncacheRoot(model);
+      }
       disposeObject(model);
     },
   };
