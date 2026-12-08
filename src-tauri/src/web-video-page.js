@@ -1,6 +1,11 @@
 'use strict';
 
 function startFrameVideo(config) {
+  if (config.captureOnly) document.addEventListener('play', event => {
+    if (event.target.tagName !== 'VIDEO') return;
+    event.target.muted = true;
+    event.target.pause();
+  }, true);
   const state = { active: true, playing: config.playing, muted: config.muted !== false, repeats: true, range: [0, 100], time: config.time };
   let { pixels, interval } = config.preview;
   const paint = document.createElement('canvas');
@@ -26,10 +31,10 @@ function startFrameVideo(config) {
     return result;
   };
   // Keep the full-resolution PNG separate from the adaptive JPEG preview.
-  window.frameVideoCapture = (token, offset) => {
+  window.frameVideoCapture = (token, offset, time) => {
     if (offset === null) {
-      const job = capture = { token, data: null };
-      setTimeout(() => { if (capture === job) capture = undefined; }, 15000);
+      const job = capture = { token, data: null, time };
+      setTimeout(() => { if (capture === job) capture = undefined; }, 20000);
       void captureFrame(job);
       return true;
     }
@@ -43,12 +48,22 @@ function startFrameVideo(config) {
 
   async function captureFrame(job) {
     try {
-      const deadline = performance.now() + 2000;
+      const direct = Number.isFinite(job.time);
+      const deadline = performance.now() + (direct ? 12000 : 2000);
+      let positioned = !direct;
       let video;
       while (capture === job && performance.now() < deadline) {
         video = currentVideo();
         if (encrypted.has(video)) throw new Error('This video uses protected playback.');
-        if (!Number.isFinite(state.seek) && video?.readyState >= 2 && !video.seeking && video.videoWidth) break;
+        if (direct && video) {
+          video.muted = true;
+          video.pause();
+          if (!positioned && video.readyState >= 1) {
+            video.currentTime = Number.isFinite(video.duration) ? Math.min(job.time, Math.max(0, video.duration - .001)) : job.time;
+            positioned = true;
+          }
+        }
+        if (positioned && !Number.isFinite(state.seek) && video?.readyState >= 2 && !video.seeking && video.videoWidth) break;
         video = null;
         await new Promise(resolve => setTimeout(resolve, 30));
       }
@@ -104,6 +119,13 @@ function startFrameVideo(config) {
   };
 
   function currentVideo() {
+    if (config.captureOnly) {
+      if (!observed.has(document)) {
+        observed.add(document);
+        document.addEventListener('encrypted', event => encrypted.add(event.target), true);
+      }
+      return document.querySelector('video');
+    }
     let selector = 'video';
     if (config.provider === 'tiktok' && !location.pathname.split('/').includes(config.postId)) return null;
     if (config.provider === 'youtube') {
@@ -223,5 +245,5 @@ function startFrameVideo(config) {
       customLoop ? Math.min(50, Math.max(16, frameAt - performance.now())) : interval;
     timer = setTimeout(tick, delay);
   }
-  tick();
+  if (!config.captureOnly) tick();
 }

@@ -98,7 +98,12 @@ function readScene(data, directory) {
       y: Number.isFinite(item.y) ? item.y : 0,
       width: Number.isFinite(item.width) && item.width > 0 ? item.width : null,
       height: Number.isFinite(item.height) && item.height > 0 ? item.height : null,
-      ...(media.type === 'text' && Number.isFinite(item.textSize) && item.textSize > 0 && { textSize: item.textSize }),
+      ...(['text', 'drawing'].includes(media.type) && {
+        textSize: Number.isFinite(item.textSize) && item.textSize > 0 ? item.textSize : undefined,
+        textColor: /^#[0-9a-f]{6}$/i.test(item.textColor) ? item.textColor : undefined,
+        textBold: typeof item.textBold === 'boolean' ? item.textBold : undefined,
+        textAlign: ['left', 'center', 'right'].includes(item.textAlign) ? item.textAlign : undefined,
+      }),
       ...(media.type === 'text' && /^#[0-9a-f]{6}$/i.test(item.noteFill) && { noteFill: item.noteFill }),
       ...(typeof item.groupId === 'string' && { groupId: item.groupId }),
       loopPairs,
@@ -131,7 +136,8 @@ function readDrawing(item) {
     stroke: /^#[\da-f]{6}$/i.test(item.stroke || '') ? item.stroke : '#d8fa75',
     lineWidth: Number.isFinite(item.lineWidth) && item.lineWidth > 0 ? Math.min(1, item.lineWidth) : 0.02,
     opacity: Number.isFinite(item.opacity) ? Math.max(0, Math.min(1, item.opacity)) : 1,
-    shape: item.shape === null || ['rectangle', 'ellipse', 'arrow'].includes(item.shape) ? item.shape : undefined,
+    shape: item.shape === null || ['rectangle', 'ellipse', 'diamond', 'triangle', 'line', 'arrow'].includes(item.shape) ? item.shape : undefined,
+    shapeLabel: typeof item.shapeLabel === 'string' ? item.shapeLabel.slice(0, 500) : undefined,
     fill: /^#[\da-f]{6}$/i.test(item.fill || '') ? item.fill : null,
     outline: item.outline !== false,
   };

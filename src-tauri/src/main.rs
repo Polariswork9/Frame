@@ -10,6 +10,7 @@ mod scene;
 mod transfers;
 #[cfg(windows)]
 mod updater;
+mod video_posters;
 mod web_video;
 #[cfg(windows)]
 mod website_preview;
@@ -39,6 +40,7 @@ struct Runtime {
     recent: Mutex<Vec<PathBuf>>,
     allowed: Mutex<HashSet<PathBuf>>,
     previews: Mutex<HashMap<PathBuf, PathBuf>>,
+    video_posters: Arc<video_posters::VideoPosters>,
     player_origin: String,
     profile: PathBuf,
     package_cache: PathBuf,
@@ -66,6 +68,11 @@ fn input<'a>(value: &'a Value, key: &str) -> &'a str {
 }
 
 fn authorize(app: &AppHandle, state: &Runtime, media: &Media, result: &mut Value) {
+    if let Some(path) = video_posters::key(media).and_then(|key| state.video_posters.find(&key)) {
+        if app.asset_protocol_scope().allow_file(&path).is_ok() {
+            result["cachedPosterPath"] = json!(path);
+        }
+    }
     let Some(path) = media.local_path() else {
         return;
     };
@@ -634,7 +641,9 @@ async fn paste(app: &AppHandle, state: &Runtime) -> Result<Value, String> {
     let text = clipboard.get_text().unwrap_or_default();
     if web_url(text.trim()).is_some() {
         drop(clipboard);
-        return Ok(json!(resolve_link(state, &text, None).await?));
+        return Ok(resolve_link(state, &text, None)
+            .await?
+            .map_or(Value::Null, |media| playable(app, state, media)));
     }
     if let Ok(image) = clipboard.get_image() {
         let mut bytes = Vec::new();
@@ -869,9 +878,13 @@ async fn frame_request(
                 json!({"board":board,"skipped":paths.len().saturating_sub(items.len()+usize::from(board.is_some())),"items":items}),
             )
         }
-        "resolve-link" => Ok(json!(
-            resolve_link(state, input(&payload, "link"), payload["hint"].as_str()).await?
-        )),
+        "resolve-link" => {
+            Ok(
+                resolve_link(state, input(&payload, "link"), payload["hint"].as_str())
+                    .await?
+                    .map_or(Value::Null, |media| playable(app, state, media)),
+            )
+        }
         #[cfg(windows)]
         "website-preview" => {
             if state.closing.load(Ordering::Relaxed) {
@@ -1023,6 +1036,7 @@ fn main() {
                 recent: Mutex::new(recent),
                 allowed: Mutex::new(HashSet::new()),
                 previews: Mutex::new(HashMap::new()),
+                video_posters: Arc::new(video_posters::VideoPosters::new(&profile)),
                 player_origin: origin,
                 profile,
                 package_cache: cache_path,
@@ -1090,6 +1104,7 @@ fn main() {
             frame_request,
             transfers::write_media_chunk,
             web_video::capture_web_video_frame,
+            web_video::capture_remote_video_frame,
             web_video::start_web_video,
             website_frame
         ])

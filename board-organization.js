@@ -1,9 +1,10 @@
 'use strict';
 
-function createBoardOrganization({ panel, layer, exitButton, view, getItems, getSelection, select, fit, center, renderView, history, changed }) {
+function createBoardOrganization({ panel, layer, exitButton, view, getItems, getSelection, select, fit, center, renderView, history, changed, chooseColor }) {
   const sectionList = panel.querySelector('#section-list');
   const viewList = panel.querySelector('#saved-view-list');
   let sections = [];
+  let sectionColorPreview;
   let savedViews = [];
   let isolation = null;
   let frame = 0;
@@ -66,7 +67,7 @@ function createBoardOrganization({ panel, layer, exitButton, view, getItems, get
     const section = sectionById(id);
     const marker = markers.get(id);
     if (!section || !marker || marker.querySelector('input')) return;
-    const handle = marker.firstElementChild;
+    const handle = marker.querySelector('.section-handle');
     const input = document.createElement('input');
     input.className = 'ui-input ui-input--sm section-name';
     input.value = section.name;
@@ -93,9 +94,35 @@ function createBoardOrganization({ panel, layer, exitButton, view, getItems, get
       handle.focus();
     });
     handle.hidden = true;
-    marker.append(input);
+    handle.after(input);
     input.focus({ preventScroll: true });
     input.select();
+  }
+
+  function renderColor(marker, color) {
+    const swatch = marker.querySelector('.section-color');
+    swatch.value = color || '#b9c39f';
+    if (color) marker.style.setProperty('--section-color', color);
+    else marker.style.removeProperty('--section-color');
+  }
+
+  function editColor(id, marker, anchor) {
+    const entry = sectionById(id);
+    if (!entry) return;
+    chooseColor({ anchor, title: 'Section color', preview: color => {
+      sectionColorPreview = { id, color };
+      renderColor(marker, color);
+    }, cancel: () => {
+      sectionColorPreview = undefined;
+      renderColor(marker, entry.color);
+    }, apply: color => {
+        sectionColorPreview = undefined;
+        if (entry.color === color) return;
+        const before = history();
+        updateSection(id, { color });
+        changed(before);
+      },
+    });
   }
 
   function renderSections() {
@@ -131,12 +158,24 @@ function createBoardOrganization({ panel, layer, exitButton, view, getItems, get
         handle.addEventListener('keydown', event => {
           if (event.key === 'F2') { event.preventDefault(); editName(section.id); }
         });
-        marker.append(handle);
+        const header = document.createElement('div');
+        header.className = 'section-titlebar';
+        const color = document.createElement('button');
+        color.type = 'button';
+        color.className = 'tool-color section-color';
+        color.title = 'Section color';
+        color.setAttribute('aria-label', 'Change section color');
+        color.setAttribute('aria-haspopup', 'dialog');
+        color.addEventListener('click', () => editColor(section.id, marker, color));
+        header.append(handle, color);
+        marker.append(header);
         layer.append(marker);
         markers.set(section.id, marker);
       }
-      if (marker.firstElementChild.textContent !== section.name) marker.firstElementChild.textContent = section.name;
-      if (section.box && marker.childElementCount === 1) {
+      const handle = marker.querySelector('.section-handle');
+      if (handle.textContent !== section.name) handle.textContent = section.name;
+      renderColor(marker, sectionColorPreview?.id === section.id ? sectionColorPreview.color : section.color);
+      if (section.box && !marker.querySelector('.section-edge')) {
         for (const edge of ['n', 'e', 's', 'w']) {
           const grip = document.createElement('span');
           grip.className = 'section-edge resize-edge resize-' + edge;

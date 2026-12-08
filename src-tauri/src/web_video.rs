@@ -14,7 +14,9 @@ use tauri::{
     ipc::{Channel, Response},
 };
 
-use crate::{err, input, pinterest, scene, x_video};
+use crate::{Runtime, err, input, pinterest, scene, video_posters, x_video};
+
+const PLAYER_ARGS: &str = "--disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --autoplay-policy=no-user-gesture-required";
 
 #[cfg(windows)]
 use {webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_8, windows_core::Interface};
@@ -145,20 +147,35 @@ pub async fn start_web_video(
         return script(&existing, "show", &Value::Null);
     }
     let (url, media, provider) = page(&link)?;
+    let posters = window.state::<Runtime>().video_posters.clone();
+    let poster = video_posters::key(&media)
+        .filter(|key| posters.find(key).is_none())
+        .map(|key| (posters, key));
     let preview = preview.unwrap_or_default().bounded();
     let config = json!({"provider":provider,"postId":media.video_id,"playing":playing,"time":time.max(0.0),"muted":muted,"preview":preview});
     let initialization = format!(
         "{}\nstartFrameVideo({config});",
         include_str!("web-video-page.js")
     );
-    let source = WebviewWindowBuilder::new(app,label(id),WebviewUrl::External(url))
-        .inner_size(940.0,700.0).visible(false).skip_taskbar(true).decorations(false).focused(false)
-        .data_directory(app.path().app_local_data_dir().map_err(err)?.join("tiktok-webview"))
-        .additional_browser_args("--disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --autoplay-policy=no-user-gesture-required")
+    let source = WebviewWindowBuilder::new(app, label(id), WebviewUrl::External(url))
+        .inner_size(940.0, 700.0)
+        .visible(false)
+        .skip_taskbar(true)
+        .decorations(false)
+        .focused(false)
+        .data_directory(
+            app.path()
+                .app_local_data_dir()
+                .map_err(err)?
+                .join("tiktok-webview"),
+        )
+        .additional_browser_args(PLAYER_ARGS)
         .on_navigation(move |url| allowed(url, provider))
         .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
-        .initialization_script(initialization).build().map_err(err)?;
-    if let Err(error) = attach_frame_channel(&source, window.clone(), id, preview, frames) {
+        .initialization_script(initialization)
+        .build()
+        .map_err(err)?;
+    if let Err(error) = attach_frame_channel(&source, window.clone(), id, preview, frames, poster) {
         let _ = source.destroy();
         return Err(error);
     }
@@ -172,6 +189,7 @@ fn attach_frame_channel(
     id: u32,
     preview: Preview,
     frames: Channel<Response>,
+    mut poster: Option<(Arc<video_posters::VideoPosters>, String)>,
 ) -> Result<(), String> {
     use webview2_com::ExecuteScriptCompletedHandler;
     let state = Arc::new(Player {
@@ -182,18 +200,7 @@ fn attach_frame_channel(
         .lock()
         .map_err(err)?
         .insert(id, state.clone());
-    source
-        .with_webview(|view| unsafe {
-            if let Ok(core) = view
-                .controller()
-                .CoreWebView2()
-                .and_then(|core| core.cast::<ICoreWebView2_8>())
-            {
-                let _ = core.SetIsMuted(true);
-            }
-            let _ = view.controller().SetIsVisible(true);
-        })
-        .map_err(err)?;
+    activate_capture_surface(source)?;
     let app = main.app_handle().clone();
     let pending = Arc::new(AtomicBool::new(false));
     let label = label(id);
@@ -213,7 +220,13 @@ fn attach_frame_channel(
                 }
                 if let Some(jpeg) = sample.jpeg {
                     if let Ok(bytes) = STANDARD.decode(jpeg) {
+                        let first = poster
+                            .take()
+                            .map(|(cache, key)| (cache, key, bytes.clone()));
                         let _ = frames.send(Response::new(bytes));
+                        if let Some((cache, key, jpeg)) = first {
+                            let _ = cache.store(&key, &jpeg);
+                        }
                     }
                 }
             }
@@ -266,7 +279,7 @@ pub async fn capture_web_video_frame(window: WebviewWindow, id: u32) -> Result<R
             .get_webview_window(&label(id))
             .ok_or("Hover over the video until it loads, then capture a frame.")?;
         let token = uuid::Uuid::new_v4();
-        let result = read_web_video_frame(&player, token).await;
+        let result = read_web_video_frame(&player, token, None).await;
         let _ = player.eval(format!("window.frameVideoCapture?.(\"{token}\", -1)"));
         result.map(Response::new)
     }
@@ -278,21 +291,102 @@ pub async fn capture_web_video_frame(window: WebviewWindow, id: u32) -> Result<R
 }
 
 #[cfg(windows)]
+fn activate_capture_surface(source: &WebviewWindow) -> Result<(), String> {
+    source
+        .with_webview(|view| unsafe {
+            if let Ok(core) = view
+                .controller()
+                .CoreWebView2()
+                .and_then(|core| core.cast::<ICoreWebView2_8>())
+            {
+                let _ = core.SetIsMuted(true);
+            }
+            let _ = view.controller().SetIsVisible(true);
+        })
+        .map_err(err)
+}
+
+#[tauri::command]
+pub async fn capture_remote_video_frame(
+    window: WebviewWindow,
+    link: String,
+    time: f64,
+) -> Result<Response, String> {
+    if window.label() != "main" || !time.is_finite() || time < 0.0 {
+        return Err("Choose a valid frame on the canvas.".into());
+    }
+    #[cfg(windows)]
+    {
+        let url = scene::web_url(&link)
+            .filter(scene::public_video_url)
+            .ok_or("The source must be a public HTTPS video.")?;
+        let token = uuid::Uuid::new_v4();
+        let script = format!(
+            "{}\nstartFrameVideo({{captureOnly:true, preview:{{}}}});",
+            include_str!("web-video-page.js")
+        );
+        let app = window.app_handle();
+        let player = WebviewWindowBuilder::new(
+            app,
+            format!("web-video-capture-{token}"),
+            WebviewUrl::External(url),
+        )
+        .inner_size(640.0, 400.0)
+        .visible(false)
+        .skip_taskbar(true)
+        .focused(false)
+        .data_directory(
+            app.path()
+                .app_local_data_dir()
+                .map_err(err)?
+                .join("tiktok-webview"),
+        )
+        .additional_browser_args(PLAYER_ARGS)
+        .on_navigation(scene::public_video_url)
+        .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
+        .initialization_script(script)
+        .build()
+        .map_err(err)?;
+        let result = match activate_capture_surface(&player) {
+            Ok(()) => read_web_video_frame(&player, token, Some(time)).await,
+            Err(error) => Err(error),
+        };
+        let _ = player.destroy();
+        result.map(Response::new)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = link;
+        Err("Web video frame capture is supported on Windows.".into())
+    }
+}
+
+#[cfg(windows)]
 async fn read_web_video_frame(
     window: &WebviewWindow,
     token: uuid::Uuid,
+    time: Option<f64>,
 ) -> Result<Vec<u8>, String> {
     const CHUNK: usize = 524_288;
     const MAX_BYTES: usize = 128 * 1024 * 1024;
 
     let function = format!("window.frameVideoCapture?.(\"{token}\"");
-    let ready = capture_script(window, format!("{function}, null) ?? false")).await?;
-    if ready != "true" {
-        return Err("Wait for the video frame to load.".into());
+    let startup =
+        std::time::Instant::now() + Duration::from_secs(if time.is_some() { 8 } else { 0 });
+    let begin = format!("{function}, null, {}) ?? false", json!(time));
+    loop {
+        if capture_script(window, begin.clone()).await? == "true" {
+            break;
+        }
+        if std::time::Instant::now() >= startup {
+            return Err("Wait for the video frame to load.".into());
+        }
+        capture_wait(100).await?;
     }
     let mut bytes = Vec::new();
     let mut offset = 0;
-    let deadline = std::time::Instant::now() + Duration::from_secs(12);
+    let deadline =
+        std::time::Instant::now() + Duration::from_secs(if time.is_some() { 16 } else { 12 });
     while std::time::Instant::now() < deadline {
         let response = capture_script(window, format!("{function}, {offset}) ?? null")).await?;
         let chunk: Option<String> = serde_json::from_str(&response).map_err(err)?;
@@ -313,12 +407,17 @@ async fn read_web_video_frame(
             }
             offset += chunk.len();
         } else {
-            tauri::async_runtime::spawn_blocking(|| std::thread::sleep(Duration::from_millis(45)))
-                .await
-                .map_err(err)?;
+            capture_wait(45).await?;
         }
     }
     Err("The video frame took too long to capture.".into())
+}
+
+#[cfg(windows)]
+async fn capture_wait(millis: u64) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || std::thread::sleep(Duration::from_millis(millis)))
+        .await
+        .map_err(err)
 }
 
 #[cfg(windows)]
@@ -363,6 +462,7 @@ fn attach_frame_channel(
     _: u32,
     _: Preview,
     _: Channel<Response>,
+    _: Option<(Arc<video_posters::VideoPosters>, String)>,
 ) -> Result<(), String> {
     Err("Web video playback is supported on Windows.".into())
 }

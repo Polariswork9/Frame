@@ -10,6 +10,7 @@
       else if (item && !item.src && ['image', 'video', 'audio', 'model', 'file'].includes(item.type)) {
         item.src = core.convertFileSrc(item.path);
       }
+      if (item?.cachedPosterPath) item.cachedPoster = core.convertFileSrc(item.cachedPosterPath);
       return item;
     };
     if (Array.isArray(result)) return result.map(convert);
@@ -95,6 +96,7 @@
     importImage: (blob, name) => transferMedia(blob, name, id => call('transfer-finish', { id })),
     exportImage: (blob, name) => transferMedia(blob, name, id => request('image-export', { id })),
     captureVideoCanvas: id => core.invoke('capture_web_video_frame', { id }),
+    captureRemoteVideoFrame: (link, time) => core.invoke('capture_remote_video_frame', { link, time }),
     resolveLink: (link, hint) => call('resolve-link', { link, hint }),
     captureWebsite: link => request('website-preview', { link }),
     openWebsiteSession: (id, link) => request('website-live-open', { id, link }),

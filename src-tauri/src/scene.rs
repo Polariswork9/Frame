@@ -4,6 +4,14 @@ use std::path::{Path, PathBuf};
 use url::Url;
 use uuid::Uuid;
 
+fn hex_color(value: &Value) -> Option<&str> {
+    value.as_str().filter(|color| {
+        color
+            .strip_prefix('#')
+            .is_some_and(|hex| hex.len() == 6 && hex.bytes().all(|ch| ch.is_ascii_hexdigit()))
+    })
+}
+
 pub fn board_organization(data: &Value, key: &str) -> Vec<Value> {
     let Some(entries) = data[key].as_array() else {
         return Vec::new();
@@ -24,6 +32,9 @@ pub fn board_organization(data: &Value, key: &str) -> Vec<Value> {
                 Some(json!({ "id": id, "name": name, "x": x, "y": y, "scale": scale }))
             } else {
                 let mut section = json!({ "id": id, "name": name });
+                if let Some(color) = hex_color(&entry["color"]) {
+                    section["color"] = json!(color);
+                }
                 if let (Some(x), Some(y), Some(width), Some(height)) = (
                     entry["box"]["x"].as_f64(),
                     entry["box"]["y"].as_f64(),
@@ -384,13 +395,9 @@ pub fn items(
                     result["thumbnail"] = json!(thumbnail.as_str());
                 }
             }
-            if kind == Some("text") {
+            if matches!(kind, Some("text" | "drawing")) {
                 for field in ["textColor", "noteFill"] {
-                    if let Some(color) = entry[field].as_str().filter(|color| {
-                        color.len() == 7
-                            && color.starts_with('#')
-                            && color[1..].bytes().all(|ch| ch.is_ascii_hexdigit())
-                    }) {
+                    if let Some(color) = hex_color(&entry[field]) {
                         result[field] = json!(color);
                     }
                 }
@@ -399,6 +406,18 @@ pub fn items(
                     .filter(|size| size.is_finite() && *size > 0.0)
                 {
                     result["textSize"] = json!(size);
+                }
+                if let Some(weight) = entry["textBold"].as_bool() {
+                    result["textBold"] = json!(weight);
+                }
+                if let Some(align @ ("left" | "center" | "right")) = entry["textAlign"].as_str() {
+                    result["textAlign"] = json!(align);
+                }
+                if let Some(text) = entry["shapeLabel"]
+                    .as_str()
+                    .filter(|_| kind == Some("drawing"))
+                {
+                    result["shapeLabel"] = json!(text.chars().take(500).collect::<String>());
                 }
             }
             if result["type"] == "image" {

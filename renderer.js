@@ -21,6 +21,9 @@ const shelf = element('tool-shelf');
 const shelfTools = element('shelf-tools');
 const canvasToggle = element('canvas-only');
 const selectionMenu = element('selection-menu');
+const selectionStyle = element('selection-style');
+const shapePicker = element('shape-picker');
+const shapeSearch = element('shape-search');
 const loopPanel = element('loop-panel');
 const slider = element('loop-slider');
 const isMac = navigator.platform.startsWith('Mac');
@@ -40,6 +43,10 @@ let tool = 'select';
 let inkTool = 'pen';
 let shape = 'rectangle';
 let shapeStyle = { stroke: '#d8fa75', width: 3, fill: null, outline: true };
+const shapeNames = { rectangle: 'Rectangle', ellipse: 'Ellipse', diamond: 'Diamond', triangle: 'Triangle', line: 'Line', arrow: 'Arrow' };
+const textSizes = { small: 0.05, medium: 1 / 14, large: 0.10 };
+let stylePositionFrame = 0;
+let shapePickerTarget;
 let styledShape;
 let eraseContext;
 let orbitItem;
@@ -83,7 +90,7 @@ const organizer = element('organizer');
 const organization = createBoardOrganization({
   panel: organizer, layer: element('section-layer'), exitButton: element('exit-isolation'),
   view, getItems: () => items, getSelection: () => selected, select: setSelection,
-  fit, center: boardCenter, renderView, history: historyState, changed,
+  fit, center: boardCenter, renderView, history: historyState, changed, chooseColor: options => colorPicker.open(options),
 });
 const motionReview = createMotionReview(element('motion-review'), timeLabel);
 const healthDialog = element('board-health');
@@ -193,6 +200,7 @@ function refreshStatus() {
   element('group-selection').hidden = !canGroup(selected);
   element('ungroup-selection').hidden = ![...selected].some(item => item.groupId);
   empty.hidden = items.length > 0 || organization.hasFixedSections() || Boolean(drawingHint);
+  refreshSelectionStyle();
 }
 
 function setToolSwatch(picker, color) {
@@ -217,22 +225,52 @@ function refreshInkOptions() {
 }
 
 function renderNoteColors(item) {
-  item.media.style.color = item.textColor || '';
+  renderTextAppearance(item, item.media);
   if (item.noteFill) item.media.style.setProperty('--note-fill', item.noteFill);
   else item.media.style.removeProperty('--note-fill');
+}
+
+function labelShape(item) {
+  return Boolean(item?.shape && !['line', 'arrow'].includes(item.shape));
+}
+
+function renderTextAppearance(item, surface) {
+  const size = item.type === 'text' ? item.width / 14 : Math.min(item.width / 14, item.height / 3);
+  surface.style.fontSize = (item.textSize ?? size) + 'px';
+  surface.style.color = item.textColor || '';
+  surface.style.fontWeight = item.textBold ? 'var(--ui-weight-bold)' : '';
+  surface.style.textAlign = item.textAlign || (item.type === 'text' ? 'left' : 'center');
+}
+
+function renderShapeLabel(item) {
+  item.node.dataset.shape = item.shape || '';
+  if (!labelShape(item)) {
+    if (item.labelNode) item.labelNode.hidden = true;
+    return;
+  }
+  if (!item.labelNode) {
+    item.labelNode = document.createElement('div');
+    item.labelNode.className = 'shape-label';
+    item.node.append(item.labelNode);
+  }
+  const label = typeof item.shapeLabel === 'string' ? item.shapeLabel : '';
+  if (editingNote?.item !== item) item.labelNode.textContent = label;
+  item.labelNode.hidden = !label && editingNote?.item !== item;
+  renderTextAppearance(item, item.labelNode);
 }
 
 function clearNoteColorPreview() {
   if (!noteColorPreview) return;
   const { item } = noteColorPreview;
-  renderNoteColors(item);
+  if (item.type === 'text') renderNoteColors(item);
+  else renderShapeLabel(item);
   noteColorPreview = null;
 }
 
 function previewNoteColor(item, field, color) {
   noteColorPreview = { item, field };
   if (field === 'noteFill') item.media.style.setProperty('--note-fill', color);
-  else item.media.style.color = color;
+  else (item.labelNode ?? item.media).style.color = color;
 }
 
 function refreshNotePickers(item) {
@@ -261,7 +299,8 @@ function setNoteColor(item, field, color) {
   if (item[field] === color) return false;
   const before = historyState();
   item[field] = color;
-  renderNoteColors(item);
+  if (item.type === 'text') renderNoteColors(item);
+  else renderShapeLabel(item);
   setToolSwatch(notePickers[field], color);
   changed(before);
   return true;
@@ -285,8 +324,8 @@ function historyState() {
 }
 
 function itemState(item) {
-  const { id, name, src, videoId, size, autoSize, centerOnLoad, maxWidth, maxHeight } = item;
-  return { ...referenceSnapshot(item), id, name, src, videoId, size, autoSize, centerOnLoad, maxWidth, maxHeight };
+  const { id, name, src, videoId, cachedPoster, size, autoSize, centerOnLoad, maxWidth, maxHeight } = item;
+  return { ...referenceSnapshot(item), id, name, src, videoId, cachedPoster, size, autoSize, centerOnLoad, maxWidth, maxHeight };
 }
 
 function changed(before) {
@@ -403,11 +442,11 @@ function setTool(next) {
   inkButton.dataset.tip = inkButton.title = label + ' (' + label[0] + ')';
   setIcon(inkButton.querySelector('i'), inkTool);
   refreshInkOptions();
-  for (const option of element('shape-options').querySelectorAll('[data-shape]')) {
-    option.setAttribute('aria-pressed', String(option.dataset.shape === shape));
-  }
+  const shapeButton = element('new-shape-picker');
+  setIcon(shapeButton.firstElementChild, shape);
+  shapeButton.querySelector('span').textContent = shapeNames[shape];
   for (const [button, active] of [[inkButton, tool === inkTool], [element('shape-tool'), tool === 'shape'],
-    [element('text-tool'), tool === 'note']]) {
+    [element('text-tool'), tool === 'note'], [element('section-tool'), tool === 'section']]) {
     button.setAttribute('aria-pressed', String(active));
   }
   if (['pen', 'marker', 'eraser', 'shape', 'note', 'section'].includes(tool)) setSelection([]);
@@ -421,7 +460,7 @@ function refreshShelfOptions(single) {
   let nextOptions;
   if (tool === inkTool) nextOptions = element('ink-options');
   else if (tool === 'shape') nextOptions = element('shape-options');
-  else if (tool === 'note' || tool === 'select' && single?.type === 'text') nextOptions = element('text-options');
+  else if (tool === 'note') nextOptions = element('text-options');
   if (nextOptions === shelfOptions) return;
   if (shelfOptions) shelfOptions.hidden = true;
   shelfOptions = nextOptions;
@@ -429,6 +468,83 @@ function refreshShelfOptions(single) {
     shelfOptions.hidden = false;
     placeShelfOptions();
   }
+}
+
+function styledSelection() {
+  if (tool !== 'select' || selected.size !== 1) return null;
+  const item = selected.values().next().value;
+  return item.type === 'text' || Object.hasOwn(shapeNames, item.shape) ? item : null;
+}
+
+function positionSelectionStyle() {
+  if (stylePositionFrame) return;
+  stylePositionFrame = requestAnimationFrame(() => {
+    stylePositionFrame = 0;
+    const item = styledSelection();
+    if (!item) return;
+    const edge = 8;
+    const left = view.x + item.x * view.scale;
+    const top = view.y + item.y * view.scale;
+    const right = left + item.width * view.scale;
+    const bottom = top + item.height * view.scale;
+    selectionStyle.hidden = item.node.hidden || right <= 0 || bottom <= 0 || left >= board.clientWidth || top >= board.clientHeight;
+    if (selectionStyle.hidden) return;
+    const width = selectionStyle.offsetWidth;
+    const height = selectionStyle.offsetHeight;
+    const x = clamp((left + right - width) / 2, edge, Math.max(edge, board.clientWidth - width - edge));
+    const y = top >= height + 2 * edge ? top - height - edge : Math.min(bottom + edge, board.clientHeight - height - edge);
+    selectionStyle.style.left = x + 'px';
+    selectionStyle.style.top = Math.max(edge, y) + 'px';
+  });
+}
+
+function refreshSelectionStyle() {
+  const item = styledSelection();
+  if (!item) {
+    selectionStyle.hidden = true;
+    return;
+  }
+  const shaped = item.type === 'drawing';
+  element('selected-shape-style').hidden = !shaped;
+  element('selected-text-style').hidden = shaped && !(labelShape(item) && (item.shapeLabel || editingNote?.item === item));
+  element('selected-note-fill').hidden = shaped;
+  if (shaped) {
+    setIcon(element('selected-shape-picker').firstElementChild, item.shape);
+    element('selected-shape-label').hidden = !labelShape(item);
+    element('selected-shape-fill').hidden = item.shape === 'line';
+    setSelectionSwatch(element('selected-shape-fill'), item.fill);
+    setSelectionSwatch(element('selected-shape-outline'), item.outline === false ? null : item.stroke);
+  }
+  if (!element('selected-text-style').hidden) {
+    setSelectionSwatch(element('selected-text-color'), item.textColor || defaultNoteColors.textColor);
+    setSelectionSwatch(element('selected-note-fill'), item.noteFill || defaultNoteColors.noteFill);
+    const ratio = item.textSize ? item.textSize / item.width : textSizes.medium;
+    element('selected-text-size').value = Object.keys(textSizes).reduce((best, key) =>
+      Math.abs(textSizes[key] - ratio) < Math.abs(textSizes[best] - ratio) ? key : best, 'medium');
+    element('selected-bold').setAttribute('aria-pressed', String(Boolean(item.textBold)));
+    const align = item.textAlign || (shaped ? 'center' : 'left');
+    for (const button of selectionStyle.querySelectorAll('[data-align]')) {
+      button.setAttribute('aria-pressed', String(button.dataset.align === align));
+    }
+  }
+  positionSelectionStyle();
+}
+
+function setSelectionSwatch(picker, color) {
+  picker.toggleAttribute('data-unset', !color);
+  setToolSwatch(picker, color || defaultNoteColors.textColor);
+}
+
+function setTextFormat(item, field, value) {
+  if (!item || item[field] === value) return;
+  const before = historyState();
+  item[field] = value;
+  if (item.type === 'text') {
+    if (field === 'textSize') item.height = Math.max(item.height, noteHeight(item, item.path));
+    renderNoteColors(item);
+  } else renderShapeLabel(item);
+  renderItem(item);
+  changed(before);
 }
 
 function placeShelfOptions() {
@@ -558,6 +674,7 @@ shelf.addEventListener('keydown', event => {
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 function renderView() {
   if (videoNoteMenu.matches(':popover-open')) videoNoteMenu.hidePopover();
+  if (shapePicker.matches(':popover-open')) shapePicker.hidePopover();
   world.style.transform = 'translate(' + view.x + 'px,' + view.y + 'px) scale(' + view.scale + ')';
   board.style.setProperty('--scale', view.scale);
   const gridSize = 22 * (view.scale < 0.75 ? 1 : Math.min(view.scale, 2));
@@ -573,6 +690,7 @@ function renderView() {
   }
   if (selected.size === 1) positionVideoNote(selected.values().next().value);
   organization.cameraChanged();
+  if (styledSelection()) positionSelectionStyle();
   const previewScale = videoPreviewScale();
   if (lastVideoPreviewScale !== previewScale) {
     lastVideoPreviewScale = previewScale;
@@ -794,12 +912,13 @@ function renderItem(item) {
   if (item.sectionId) organization.invalidate();
   item.node.style.height = item.height + 'px';
   if (item.type === 'text') item.media.style.fontSize = (item.textSize ?? item.width / 14) + 'px';
+  if (item.labelNode) renderTextAppearance(item, item.labelNode);
   if (item.type === 'image' && item.media.naturalHeight) {
     const aspect = item.media.naturalWidth / item.media.naturalHeight;
     const top = Math.max(0, (item.height - item.width / aspect) / 2);
     const left = Math.max(0, (item.width - item.height * aspect) / 2);
     item.media.style.clipPath = top > 0.01 || left > 0.01 ?
-      'inset(' + top + 'px ' + left + 'px round var(--ui-radius-sm))' : '';
+      'inset(' + top + 'px ' + left + 'px round var(--reference-radius))' : '';
   }
   if (selected.size > 1 && selected.has(item) && !selectionFrameUpdate) {
     selectionFrameUpdate = requestAnimationFrame(() => {
@@ -808,6 +927,7 @@ function renderItem(item) {
     });
   }
   if (item.videoCanvasVisible) scheduleWebVideoPreviews();
+  if (styledSelection() === item) positionSelectionStyle();
 }
 
 function arrowSilhouette([start, tip, upper, , lower]) {
@@ -828,7 +948,7 @@ function drawPath(context, points, { stroke, width, fill, outline, shape }) {
   path.moveTo(points[0][0], points[0][1]);
   for (const [x, y] of points.slice(1)) path.lineTo(x, y);
   if (points.length === 1) path.lineTo(points[0][0] + 0.01, points[0][1]);
-  if (fill || shape === 'rectangle' || shape === 'ellipse') path.closePath();
+  if (shape !== 'line' && (fill || ['rectangle', 'ellipse', 'diamond', 'triangle'].includes(shape))) path.closePath();
   if (fill) {
     context.fillStyle = fill;
     context.fill(path);
@@ -865,6 +985,7 @@ function paintDrawing(item) {
   item.drawingPath = drawPath(context, item.points.map(([x, y]) => [x * item.width, y * item.height]), {
     stroke: item.stroke, width: item.lineWidth * item.width, fill: item.fill, outline: item.outline, shape: item.shape,
   });
+  renderShapeLabel(item);
 }
 
 const pinterestPinPath = /^\/pin\/(?:[^/?#]+--)?\d{5,25}(?:[/?#]|$)/;
@@ -890,6 +1011,7 @@ function isXPostLink(link) {
 
 function showMediaError(item, detail) {
   if (isVideo(item)) {
+    marqueeVideoQueue.delete(item);
     item.videoFailed = true;
     item.playing = false;
     item.videoControls?.classList.add('preview-failed');
@@ -903,8 +1025,11 @@ function showMediaError(item, detail) {
   context.textContent = detail || item.name;
   error.replaceChildren(title, context);
   const sourceLabel = api.openWebsite && (isPinterestLink(item.path) ? 'Open Pin' : isXPostLink(item.path) ? 'Open on X' : '');
-  const hasPoster = sourceLabel && item.poster?.naturalWidth;
-  if (usesVideoCanvas(item)) item.node.querySelector('.video-loading')?.remove();
+  const hasPoster = (sourceLabel || usesVideoCanvas(item)) && item.poster?.naturalWidth;
+  if (usesVideoCanvas(item)) {
+    clearTimeout(item.videoLoadingTimer);
+    item.videoLoading.remove();
+  }
   if (sourceLabel || usesVideoCanvas(item)) {
     const open = document.createElement('button');
     open.className = 'ui-btn ui-btn--sm ui-btn--outline button preview-button';
@@ -916,7 +1041,7 @@ function showMediaError(item, detail) {
     if (hasPoster) {
       item.poster.hidden = false;
       error.classList.add('poster-error');
-      open.title = detail || 'Open on Pinterest';
+      open.title = detail || open.textContent;
       error.replaceChildren();
     }
     error.append(open);
@@ -1034,11 +1159,17 @@ const webVideoItems = new Map();
 const idleVideoQueue = new Set();
 const idleVideoSlots = new Set();
 const parkedVideoPlayers = new Map();
+const marqueeVideoQueue = new Set();
 const nativeVideoStills = new Map();
 const nativeVideoReleases = new Set();
 const webVideoPreviewSizes = [192, 256, 384, 512, 700];
+const videoHoverDelay = 100;
+const parkedVideoLifetime = 4000;
+const marqueeVideoBatchInterval = 120;
 let closingIdlePreviews = 0;
 let previewScheduler;
+let marqueeVideoScheduler;
+let nextMarqueeVideoBatch = 0;
 let webVideoPreviewUpdate;
 let lastVideoPreviewScale;
 let nativeVideoReleaseBatch;
@@ -1079,10 +1210,10 @@ function needsIdleWebVideo(item) {
 }
 
 function scheduleIdlePreviews() {
-  if (previewScheduler || !idleVideoQueue.size || idleVideoSlots.size + closingIdlePreviews >= 2) return;
+  if (previewScheduler || marqueeVideoQueue.size || !idleVideoQueue.size || idleVideoSlots.size + closingIdlePreviews >= 2) return;
   previewScheduler = requestAnimationFrame(() => {
     previewScheduler = null;
-    while (idleVideoQueue.size && idleVideoSlots.size + closingIdlePreviews < 2) {
+    while (!marqueeVideoQueue.size && idleVideoQueue.size && idleVideoSlots.size + closingIdlePreviews < 2) {
       const item = idleVideoQueue.values().next().value;
       idleVideoQueue.delete(item);
       if (!item.node.isConnected || item.node.hidden || !item.videoVisible || document.hidden || item.videoFailed || !needsIdleWebVideo(item)) continue;
@@ -1090,6 +1221,24 @@ function scheduleIdlePreviews() {
       setWebVideoVisibility(item, true, false, false);
     }
   });
+}
+
+function scheduleMarqueeVideos() {
+  if (marqueeVideoScheduler || !marqueeVideoQueue.size) return;
+  marqueeVideoScheduler = setTimeout(() => {
+    marqueeVideoScheduler = null;
+    const center = worldPoint(boardCenter());
+    const distance = item => (item.x + item.width / 2 - center.x) ** 2 + (item.y + item.height / 2 - center.y) ** 2;
+    const batch = [...marqueeVideoQueue].sort((a, b) => distance(a) - distance(b)).slice(0, 2);
+    if (batch.length) nextMarqueeVideoBatch = performance.now() + marqueeVideoBatchInterval;
+    for (const item of batch) {
+      marqueeVideoQueue.delete(item);
+      item.marqueeBatchReady = true;
+      syncVideoPlayback(item);
+    }
+    scheduleMarqueeVideos();
+    scheduleIdlePreviews();
+  }, Math.max(0, nextMarqueeVideoBatch - performance.now()));
 }
 
 function releaseIdleSlot(item) {
@@ -1151,13 +1300,11 @@ function setWebVideoVisibility(item, visible, active, playing) {
   item.videoCanvasActive = active;
   clearTimeout(item.videoLoadTimeout);
   if (visible && !item.videoHasFrame) {
-    item.node.querySelector('.video-loading').textContent = 'Loading video…';
     item.videoLoadTimeout = setTimeout(() => {
       if (active) {
         failVideoCanvas(item, 'The site did not respond in time.');
       } else {
         item.videoPreviewDeferred = true;
-        item.node.querySelector('.video-loading').textContent = 'Hover to preview';
         syncVideoPlayback(item);
       }
     }, active ? 35000 : 9000);
@@ -1185,9 +1332,23 @@ function setWebVideoVisibility(item, visible, active, playing) {
       closeVideoPlayer(item);
     } else {
       (api.hideVideoCanvas ?? api.hideTikTokCanvas)(item.canvasPlayerId).catch(() => {});
-      parkedVideoPlayers.set(item, setTimeout(() => closeVideoPlayer(item), 1000));
+      parkedVideoPlayers.set(item, setTimeout(() => closeVideoPlayer(item), parkedVideoLifetime));
       if (parkedVideoPlayers.size > 2) closeVideoPlayer(parkedVideoPlayers.keys().next().value);
     }
+  }
+}
+
+function updateVideoLoadingCue(item, playing) {
+  const loading = item.videoLoading;
+  if (!loading?.isConnected) return;
+  clearTimeout(item.videoLoadingTimer);
+  loading.classList.remove('is-loading');
+  loading.textContent = playing || loading.classList.contains('has-poster') ? '' : 'Hover to preview';
+  if (playing) {
+    item.videoLoadingTimer = setTimeout(() => {
+      loading.textContent = 'Loading video…';
+      loading.classList.add('is-loading');
+    }, 400);
   }
 }
 
@@ -1236,7 +1397,8 @@ function syncNativeVideoSource(item, visible) {
     item.videoReleaseTimer = null;
     nativeVideoReleases.delete(item);
     if (!media.hasAttribute('src')) {
-      if (item.thumbnail) media.poster = item.thumbnail;
+      const poster = item.cachedPoster || item.thumbnail;
+      if (poster) media.poster = poster;
       media.src = item.src;
     }
   } else if (item.localVideo && media.hasAttribute('src') && !item.videoReleaseTimer && !nativeVideoReleases.has(item)) {
@@ -1249,6 +1411,7 @@ function syncNativeVideoSource(item, visible) {
 }
 
 document.addEventListener('visibilitychange', () => {
+  if (document.hidden) parkedVideoPlayers.forEach((_, item) => closeVideoPlayer(item));
   items.forEach(syncVideoPlayback);
 });
 
@@ -1258,9 +1421,12 @@ function removeReference(item) {
   if (item.type === 'website') websiteCards.remove(item);
   item.disposeMedia?.();
   if (isVideo(item)) {
+    marqueeVideoQueue.delete(item);
+    clearTimeout(item.videoHoverTimer);
     clearTimeout(item.videoCardSeekTimer);
   }
   if (usesVideoCanvas(item)) {
+    clearTimeout(item.videoLoadingTimer);
     clearTimeout(item.videoLoadTimeout);
     idleVideoQueue.delete(item);
     closeVideoPlayer(item);
@@ -1326,7 +1492,8 @@ function failVideoCanvas(item, message) {
       item.videoHasFrame = true;
       if (item.poster) item.poster.hidden = true;
       clearTimeout(item.videoLoadTimeout);
-      item.node.querySelector('.video-loading')?.remove();
+      clearTimeout(item.videoLoadingTimer);
+      item.videoLoading.remove();
       if (firstFrame) syncVideoPlayback(item);
     } finally {
       bitmap.close();
@@ -1432,8 +1599,10 @@ function addItem(data, position, id = ++nextID) {
     loading.className = 'video-loading';
     loading.setAttribute('role', 'status');
     loading.textContent = 'Hover to preview';
+    item.videoLoading = loading;
     node.append(loading);
-    if (item.thumbnail) {
+    const posterSource = item.cachedPoster || item.thumbnail;
+    if (posterSource) {
       const poster = document.createElement('img');
       item.poster = poster;
       poster.alt = '';
@@ -1449,11 +1618,15 @@ function addItem(data, position, id = ++nextID) {
         }
         poster.hidden = false;
         loading.classList.add('has-poster');
+        if (!item.playing) loading.textContent = '';
         syncVideoPlayback(item);
-      }, { once: true });
-      poster.addEventListener('error', () => syncVideoPlayback(item), { once: true });
+      });
+      poster.addEventListener('error', () => {
+        if (item.cachedPoster && item.thumbnail && poster.src !== item.thumbnail) poster.src = item.thumbnail;
+        else syncVideoPlayback(item);
+      });
       node.insertBefore(poster, loading);
-      poster.src = item.thumbnail;
+      poster.src = posterSource;
     }
   } else if (item.type === 'youtube') {
     media.title = item.name;
@@ -1546,11 +1719,21 @@ function addItem(data, position, id = ++nextID) {
     node.addEventListener('pointerenter', event => {
       if (event.pointerType === 'touch') return;
       item.videoHovered = true;
+      const ready = usesVideoCanvas(item) ? item.videoReady || item.canvasPlayerId && !item.videoCanvasVisible :
+        item.type !== 'video' || item.localVideo || item.media.readyState >= 2;
+      clearTimeout(item.videoHoverTimer);
+      item.videoHoverReady = ready;
+      if (!ready) item.videoHoverTimer = setTimeout(() => {
+        item.videoHoverReady = true;
+        syncVideoPlayback(item);
+      }, videoHoverDelay);
       syncVideoPlayback(item);
       refreshVideoCard(item);
     });
     node.addEventListener('pointerleave', () => {
       item.videoHovered = false;
+      item.videoHoverReady = false;
+      clearTimeout(item.videoHoverTimer);
       syncVideoPlayback(item);
     });
   }
@@ -1559,11 +1742,11 @@ function addItem(data, position, id = ++nextID) {
 }
 function referenceSnapshot(item) {
   const { type, path, x, y, width, height, points, stroke, lineWidth, opacity, shape, fill, outline,
-    loopPairs, activeLoopPair, loopEnabled, videoNotes, textColor, textSize, noteFill, palette, groupId } = item;
+    loopPairs, activeLoopPair, loopEnabled, videoNotes, textColor, textSize, noteFill, textBold, textAlign, shapeLabel, palette, groupId } = item;
   const sourcedMedia = type === 'image' ? isPinterestLink(path) :
     isVideo(item) && (isPinterestLink(path) || isXPostLink(path));
   return { type, path, x, y, width, height, points, stroke, lineWidth, opacity, shape, fill, outline,
-    loopPairs, activeLoopPair, loopEnabled, videoNotes, textColor, textSize, noteFill, palette, groupId, sectionId: item.sectionId,
+    loopPairs, activeLoopPair, loopEnabled, videoNotes, textColor, textSize, noteFill, textBold, textAlign, shapeLabel, palette, groupId, sectionId: item.sectionId,
     ...(type === 'website' && { name: item.name, thumbnail: item.thumbnail }),
     ...(sourcedMedia && { name: item.name, src: item.src, thumbnail: item.thumbnail }) };
 }
@@ -1970,6 +2153,7 @@ function startDrawing(point) {
   const style = tool === 'shape' ? { ...shapeStyle, shape } : {
     stroke: inkColors[tool], width: strokeWidths[tool][inkWidths[tool]], shape: null,
   };
+  if (style.shape === 'line') Object.assign(style, { fill: null, outline: true });
   inkPreview.width = Math.max(1, Math.round(board.clientWidth * ratio));
   inkPreview.height = Math.max(1, Math.round(board.clientHeight * ratio));
   inkPreview.style.opacity = opacity;
@@ -1998,6 +2182,14 @@ function shapePoints(kind, start, end) {
     const wing = offset => [end.x - length * Math.cos(angle + offset), end.y - length * Math.sin(angle + offset)];
     return [[start.x, start.y], [end.x, end.y], wing(-0.55), [end.x, end.y], wing(0.55)];
   }
+  if (kind === 'line') return [[start.x, start.y], [end.x, end.y]];
+  if (kind === 'diamond' || kind === 'triangle') {
+    const left = Math.min(start.x, end.x), right = Math.max(start.x, end.x);
+    const top = Math.min(start.y, end.y), bottom = Math.max(start.y, end.y);
+    const midX = (left + right) / 2, midY = (top + bottom) / 2;
+    return kind === 'diamond' ? [[midX, top], [right, midY], [midX, bottom], [left, midY], [midX, top]] :
+      [[midX, top], [right, bottom], [left, bottom], [midX, top]];
+  }
   return [[start.x, start.y], [end.x, start.y], [end.x, end.y], [start.x, end.y], [start.x, start.y]];
 }
 
@@ -2024,6 +2216,10 @@ function finishDrawing(points, { style, opacity }) {
     type: 'drawing', name: 'Drawing', stroke: style.stroke, opacity, ...drawingGeometry(projected, style),
   });
   organization.assignPosition(item);
+  if (style.shape) {
+    setTool('select');
+    setSelection([item]);
+  }
   changed(before);
 }
 
@@ -2059,7 +2255,7 @@ board.addEventListener('pointerdown', event => {
   const sectionHandle = tool === 'select' ? event.target.closest('.section-handle, .section-edge') : null;
   const sectionId = sectionHandle?.dataset.section;
   const sectionEdge = sectionHandle?.dataset.sectionEdge;
-  const control = event.target.closest('button, input, #loop-panel, .tool-shelf, .board-actions, [contenteditable], .audio-controls, .model-canvas.orbiting, .video-card-controls, .video-note-popover');
+  const control = event.target.closest('button, input, #loop-panel, .tool-shelf, .selection-style, .board-actions, [contenteditable], .audio-controls, .model-canvas.orbiting, .video-card-controls, .video-note-popover');
   if (control && !sectionId || ![0, 1].includes(event.button) || gesture) return;
   if (editingNote) finishNote();
   board.focus({ preventScroll: true });
@@ -2274,7 +2470,7 @@ function finishGesture(event) {
       for (const item of selected) {
         if (!isVideo(item) || item.videoFailed || item.marqueePlayback) continue;
         item.marqueePlayback = true;
-        setPlayback(item, true);
+        setPlayback(item, true, { batch: true });
       }
     } else if (selected.size === 1) {
       syncVideoPlayback(selected.values().next().value);
@@ -2305,7 +2501,7 @@ function finishGesture(event) {
 for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) board.addEventListener(type, finishGesture);
 
 board.addEventListener('wheel', event => {
-  if (event.target.closest('#loop-panel, .tool-shelf, .board-actions, .model-canvas.orbiting, .model-actions, .video-card-controls, .video-note-popover')) return;
+  if (event.target.closest('#loop-panel, .tool-shelf, .selection-style, .board-actions, .model-canvas.orbiting, .model-actions, .video-card-controls, .video-note-popover')) return;
   event.preventDefault();
   if (gesture) return;
   const delta = event.deltaY * (event.deltaMode ? 14 : 1);
@@ -2338,7 +2534,7 @@ board.addEventListener('pointerup', event => {
     if (selected.size !== 1) setSelection([item]);
     if (item.videoFailed) showVideoPreview(item);
     else if (isVideo(item)) openLoop(item);
-    if (item.type === 'text' && !editingNote) editNote(item);
+    if ((item.type === 'text' || labelShape(item)) && !editingNote) editNote(item);
     lastClickAt = 0;
   } else {
     lastClickItem = item;
@@ -2510,6 +2706,10 @@ async function captureNativeFrame(item) {
     await waitForVideoFrame(source);
     return { time, blob: await encode(source) };
   } catch {
+    if (api.captureRemoteVideoFrame && /^https:\/\//i.test(item.src)) {
+      const image = await api.captureRemoteVideoFrame(item.src, time);
+      return { time, blob: new Blob([image], { type: 'image/png' }) };
+    }
     throw new Error('This video host restricts frame capture. Add the original video file to capture a frame.');
   } finally {
     source.removeAttribute('src');
@@ -3048,9 +3248,10 @@ function closeLoop() {
   if (item) syncVideoPlayback(item);
 }
 
-function setPlayback(item, playing) {
+function setPlayback(item, playing, { batch = false } = {}) {
   if (!isVideo(item) || item.videoFailed) return;
   if (playing) {
+    if (item.marqueePlayback && !batch) item.marqueeBatchReady = true;
     flushVideoCardSeek(item);
     if (Number.isFinite(item.pausedVideoTime)) item.time = item.pausedVideoTime;
     delete item.pausedVideoTime;
@@ -3063,9 +3264,23 @@ function syncVideoPlayback(item) {
   if (!isVideo(item) || item.videoFailed || !item.node.isConnected) return;
   const visible = item.videoVisible && !item.node.hidden && !document.hidden;
   const singleSelected = gesture?.kind !== 'marquee' && selected.size === 1 && selected.has(item);
-  const active = visible && (item.videoHovered || singleSelected || item.marqueePlayback && !item.videoPaused);
+  const focused = visible && (singleSelected || item.videoHovered && item.videoHoverReady);
+  const wantsMarquee = visible && item.marqueePlayback && !item.videoPaused;
+  if (!wantsMarquee) {
+    item.marqueeBatchReady = false;
+  } else if (focused || item.playing) {
+    item.marqueeBatchReady = true;
+  }
+  if (wantsMarquee && !item.marqueeBatchReady) {
+    marqueeVideoQueue.add(item);
+    scheduleMarqueeVideos();
+  } else {
+    marqueeVideoQueue.delete(item);
+  }
+  const active = focused || wantsMarquee && item.marqueeBatchReady;
   if (usesVideoCanvas(item)) {
-    const wantsIdle = visible && !active && needsIdleWebVideo(item);
+    const wantsIdle = visible && !active &&
+      (!wantsMarquee && !item.videoHovered || idleVideoSlots.has(item)) && needsIdleWebVideo(item);
     if (!wantsIdle) idleVideoQueue.delete(item);
     if (active) releaseIdleSlot(item);
     const showIdle = wantsIdle && idleVideoSlots.has(item);
@@ -3081,6 +3296,7 @@ function syncVideoPlayback(item) {
   const playing = active && !item.videoPaused && item.resumeVideoAt === undefined;
   if (item.playing === playing) return;
   item.playing = playing;
+  if (usesVideoCanvas(item)) updateVideoLoadingCue(item, playing);
   item.watchVideoRange?.();
   refreshVideoCard(item);
   if (playing && hasDuration(item)) {
@@ -3575,13 +3791,148 @@ compressionDialog.addEventListener('close', () => {
   compressionItem = null;
 });
 
+function openShapePicker(anchor) {
+  if (shapePicker.matches(':popover-open')) {
+    shapePicker.hidePopover();
+    return;
+  }
+  shapePickerTarget = anchor.id === 'selected-shape-picker' ? styledSelection() : null;
+  const grid = shapePicker.querySelector('.shape-grid');
+  grid.replaceChildren();
+  for (const [kind, label] of Object.entries(shapeNames)) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost';
+    button.dataset.shape = kind;
+    button.setAttribute('aria-pressed', String((shapePickerTarget?.shape || shape) === kind));
+    button.setAttribute('aria-label', label);
+    button.title = label;
+    const icon = document.createElement('i');
+    setIcon(icon, kind);
+    button.append(icon);
+    button.addEventListener('click', () => chooseShape(kind));
+    grid.append(button);
+  }
+  shapeSearch.value = '';
+  element('shape-empty').hidden = true;
+  shapePicker.showPopover({ source: anchor });
+  const rect = anchor.getBoundingClientRect();
+  const width = shapePicker.offsetWidth;
+  const height = shapePicker.offsetHeight;
+  const above = rect.top - height - 6;
+  shapePicker.style.left = clamp(rect.left, 8, Math.max(8, innerWidth - width - 8)) + 'px';
+  shapePicker.style.top = clamp(above >= 8 ? above : rect.bottom + 6, 8, Math.max(8, innerHeight - height - 8)) + 'px';
+  shapeSearch.focus({ preventScroll: true });
+}
+
+function chooseShape(kind) {
+  const item = shapePickerTarget;
+  shapePicker.hidePopover();
+  if (!item) {
+    shape = kind;
+    setTool('shape');
+  } else if (styledSelection() === item && item.shape !== kind) {
+    const before = historyState();
+    const inset = Math.min(Math.ceil(item.lineWidth * item.width / 2) + 2, Math.min(item.width, item.height) / 3);
+    const from = { x: inset, y: inset };
+    const to = { x: item.width - inset, y: item.height - inset };
+    item.points = shapePoints(kind, from, to).map(([x, y]) => [x / item.width, y / item.height]);
+    item.shape = kind;
+    if (kind === 'line') {
+      item.fill = null;
+      item.outline = true;
+    }
+    paintDrawing(item);
+    changed(before);
+  }
+}
+
+shapeSearch.addEventListener('input', () => {
+  const query = shapeSearch.value.trim().toLowerCase();
+  const options = [...shapePicker.querySelectorAll('[data-shape]')];
+  for (const option of options) {
+    const name = option.dataset.shape === 'ellipse' ? 'Ellipse circle oval' : option.title;
+    option.hidden = !name.toLowerCase().includes(query);
+  }
+  element('shape-empty').hidden = options.some(option => !option.hidden);
+});
+shapePicker.addEventListener('keydown', event => {
+  event.stopPropagation();
+  if (event.target === shapeSearch && event.key === 'Enter') shapePicker.querySelector('[data-shape]:not([hidden])')?.click();
+  if (event.target === shapeSearch && event.key === 'ArrowDown') shapePicker.querySelector('[data-shape]:not([hidden])')?.focus();
+});
+shapePicker.addEventListener('toggle', () => {
+  if (!shapePicker.matches(':popover-open')) shapePickerTarget = null;
+});
+
+for (const [id, field, title] of [
+  ['selected-text-color', 'textColor', 'Text color'], ['selected-note-fill', 'noteFill', 'Box color'],
+  ['selected-shape-fill', 'fill', 'Shape fill'], ['selected-shape-outline', 'stroke', 'Shape outline'],
+]) {
+  const anchor = element(id);
+  anchor.addEventListener('click', () => {
+    const item = styledSelection();
+    if (!item) return;
+    const shaped = field === 'stroke' || field === 'fill';
+    const previous = item[field] || defaultNoteColors[field] || '#d8fa75';
+    anchor.value = previous;
+    colorPicker.open({
+      anchor, title,
+      preview: color => {
+        setSelectionSwatch(anchor, color);
+        if (!shaped) {
+          previewNoteColor(item, field, color);
+          return;
+        }
+        const value = item[field], outline = item.outline;
+        item[field] = color;
+        if (field === 'stroke') item.outline = true;
+        paintDrawing(item);
+        item[field] = value;
+        item.outline = outline;
+      },
+      cancel: () => {
+        if (shaped) paintDrawing(item);
+        else clearNoteColorPreview();
+        refreshSelectionStyle();
+      },
+      apply: color => {
+        if (shaped) {
+          const style = { stroke: item.stroke, width: item.lineWidth * item.width, fill: item.fill, outline: item.outline !== false,
+            [field]: color, ...(field === 'stroke' && { outline: true }) };
+          if (!setShapeStyle(item, style)) paintDrawing(item);
+        } else {
+          clearNoteColorPreview();
+          if (item.type === 'text') noteColors[field] = color;
+          if (setNoteColor(item, field, color)) {
+            const accepts = field === 'noteFill' ? target => target?.type === 'text' : target => target?.type === 'text' || labelShape(target);
+            rememberEdit(title.toLowerCase(), accepts, target => setNoteColor(target, field, color));
+          }
+        }
+        refreshSelectionStyle();
+      },
+    });
+  });
+}
+element('selected-text-size').addEventListener('change', event => {
+  const item = styledSelection();
+  if (item) setTextFormat(item, 'textSize', Math.max(1, item.width * textSizes[event.target.value]));
+});
+for (const button of selectionStyle.querySelectorAll('[data-align]')) {
+  button.addEventListener('click', () => setTextFormat(styledSelection(), 'textAlign', button.dataset.align));
+}
+
 function showShapeStyle(item = null) {
   styledShape = item;
   const style = item ? { stroke: item.stroke, width: item.lineWidth * item.width, fill: item.fill, outline: item.outline !== false } : shapeStyle;
   element('shape-style-title').textContent = item ? 'Edit shape style' : 'New shape style';
-  element('shape-fill-on').checked = Boolean(style.fill);
+  const line = (item?.shape || shape) === 'line';
+  element('shape-fill-on').checked = !line && Boolean(style.fill);
+  element('shape-fill-on').disabled = line;
+  element('shape-fill-color').disabled = line;
   setToolSwatch(element('shape-fill-color'), style.fill || '#d8fa75');
-  element('shape-outline-on').checked = style.outline;
+  element('shape-outline-on').checked = line || style.outline;
+  element('shape-outline-on').disabled = line;
   setToolSwatch(element('shape-stroke-color'), style.stroke);
   element('shape-stroke-width').value = clamp(Number(style.width.toFixed(2)), 0.5, 64);
   element('shape-style-error').hidden = true;
@@ -3699,13 +4050,15 @@ function editNote(item, position) {
     organization.assignPosition(item);
   }
   setSelection([item]);
-  editingNote = { item, before, isNew, height: item.height };
-  const note = item.media;
+  const shapeLabel = item.type !== 'text';
+  const note = shapeLabel ? item.labelNode : item.media;
+  editingNote = { item, before, isNew, height: item.height, note, shapeLabel };
+  note.hidden = false;
   item.node.classList.add('editing');
   note.contentEditable = 'plaintext-only';
-  note.dataset.placeholder = 'Write a note…';
+  note.dataset.placeholder = shapeLabel ? 'Add a label…' : 'Write a note…';
   note.setAttribute('role', 'textbox');
-  note.setAttribute('aria-label', 'Note text');
+  note.setAttribute('aria-label', shapeLabel ? 'Shape label' : 'Note text');
   note.setAttribute('aria-multiline', 'true');
   note.addEventListener('input', resizeNote);
   note.addEventListener('blur', commitNote, { once: true });
@@ -3713,10 +4066,12 @@ function editNote(item, position) {
   const caret = document.getSelection();
   caret.selectAllChildren(note);
   caret.collapseToEnd();
+  refreshSelectionStyle();
 }
 
 function resizeNote() {
-  const { item, height } = editingNote;
+  const { item, height, shapeLabel } = editingNote;
+  if (shapeLabel) return;
   item.height = Math.max(height, noteHeight(item, item.media.innerText));
   renderItem(item);
 }
@@ -3727,10 +4082,9 @@ function commitNote() {
 
 function finishNote(cancel = false) {
   if (!editingNote) return;
-  const { item, before, isNew, height } = editingNote;
+  const { item, before, isNew, height, note, shapeLabel } = editingNote;
   editingNote = null;
-  const note = item.media;
-  const text = note.innerText.trim();
+  const text = shapeLabel ? note.innerText.trim().slice(0, 500) : note.innerText.trim();
   note.removeEventListener('blur', commitNote);
   note.removeEventListener('input', resizeNote);
   note.removeAttribute('contenteditable');
@@ -3738,6 +4092,14 @@ function finishNote(cancel = false) {
   note.removeAttribute('aria-label');
   note.removeAttribute('aria-multiline');
   item.node.classList.remove('editing');
+  if (shapeLabel) {
+    const changedLabel = !cancel && text !== (item.shapeLabel || '');
+    if (changedLabel) item.shapeLabel = text || undefined;
+    renderShapeLabel(item);
+    if (changedLabel) changed(before);
+    else refreshSelectionStyle();
+    return;
+  }
   if (isNew && (cancel || !text)) {
     item.node.remove();
     items.splice(items.indexOf(item), 1);
@@ -3841,7 +4203,7 @@ async function run(action, value) {
         break;
       case 'open-pin': if (api.openWebsite && isPinterestLink(single?.path)) await api.openWebsite(single.path); break;
       case 'open-on-x': if (api.openWebsite && isXPostLink(single?.path)) await api.openWebsite(single.path); break;
-      case 'note-edit': if (single?.type === 'text' && !editingNote) editNote(single); break;
+      case 'note-edit': if ((single?.type === 'text' || labelShape(single)) && !editingNote) editNote(single); break;
       case 'undo': restoreHistory(undoStack, redoStack); break;
       case 'redo': restoreHistory(redoStack, undoStack); break;
       case 'copy':
@@ -3861,7 +4223,7 @@ async function run(action, value) {
       case 'section-tool':
         if (organizer.open) organizer.close();
         board.focus({ preventScroll: true });
-        setTool('section');
+        setTool(tool === 'section' ? 'select' : 'section');
         break;
       case 'select-all': setSelection(items); break;
       case 'delete': deleteSelection(); break;
@@ -3870,8 +4232,14 @@ async function run(action, value) {
       case 'ink-tool': setTool(tool === inkTool ? 'select' : inkTool); break;
       case 'shape-tool': setTool(tool === 'shape' ? 'select' : 'shape'); break;
       case 'shape': shape = value; setTool('shape'); break;
+      case 'shape-picker': openShapePicker(value); break;
       case 'shape-defaults': showShapeStyle(); break;
       case 'shape-edit': if (single?.shape) showShapeStyle(single); break;
+      case 'text-bold': {
+        const item = styledSelection();
+        if (item) setTextFormat(item, 'textBold', !item.textBold);
+        break;
+      }
       case 'palette': if (single?.type === 'image') await showPalette(single); break;
       case 'image-export-png': await exportImage(single, 'png'); break;
       case 'image-export-jpg': await exportImage(single, 'jpg'); break;
@@ -4040,7 +4408,7 @@ document.addEventListener('keydown', event => {
     return;
   }
   if (openDialog) return;
-  if (event.target.closest('[contenteditable], input, textarea')) {
+  if (event.target.closest('[contenteditable], input, textarea, select')) {
     if (editingNote && (key === 'escape' || (key === 'enter' && modifier))) {
       event.preventDefault();
       finishNote(key === 'escape');

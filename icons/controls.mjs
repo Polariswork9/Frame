@@ -1,8 +1,8 @@
 import {
-  createElement, ArrowUpRight, Camera, ChevronDown, ChevronUp, Circle, CircleHelp, Clapperboard, Copy, Download, Ellipsis, Eraser, Focus, FolderOpen,
-  BringToFront, Globe, Group, Highlighter, ImagePlus, Link2, Maximize, Minimize, Minus, Minimize2, Paintbrush, Palette, PanelsTopLeft, PanelTopClose, PanelTopOpen, Pause, Pencil, Pin, PinOff, Pipette, Play, Plus, SendToBack,
+  createElement, AlignCenter, AlignLeft, AlignRight, ArrowUpRight, Bold, Camera, ChevronDown, ChevronUp, Circle, CircleHelp, Clapperboard, Copy, Diamond, Download, Ellipsis, Eraser, Focus, FolderOpen,
+  BringToFront, Globe, Group, Highlighter, ImagePlus, Link2, Maximize, MessageSquarePlus, Minimize, Minus, Minimize2, Paintbrush, Palette, PanelsTopLeft, PanelTopClose, PanelTopOpen, Pause, Pencil, Pin, PinOff, Pipette, Play, Plus, SendToBack,
   RectangleHorizontal, Repeat2, Replace, RotateCw, Save, Search, Shapes, ShieldCheck, SkipBack, Trash2, Type, Volume2, VolumeX, X,
-  StepBack, StepForward, StickyNote, Ungroup, ZoomIn, ZoomOut,
+  SquareLetterS, StepBack, StepForward, Triangle, Ungroup, ZoomIn, ZoomOut,
 } from 'lucide';
 
 const timelineMarker = [['path', {
@@ -15,8 +15,9 @@ const controls = {
   restore: Minimize, close: X, pen: Pencil, marker: Highlighter, eraser: Eraser, note: Type, shape: Shapes,
   'shape-style': Paintbrush,
   palette: Palette, eyedropper: Pipette, compress: Minimize2, website: Globe, 'open-link': ArrowUpRight, 'replace-link': Replace,
-  'video-note': StickyNote, 'timeline-note': timelineMarker, snapshot: Camera, download: Download,
-  rectangle: RectangleHorizontal, ellipse: Circle, arrow: ArrowUpRight, folder: FolderOpen,
+  'video-note': MessageSquarePlus, 'timeline-note': timelineMarker, snapshot: Camera, download: Download,
+  rectangle: RectangleHorizontal, ellipse: Circle, diamond: Diamond, triangle: Triangle, line: Minus, arrow: ArrowUpRight, folder: FolderOpen,
+  bold: Bold, 'align-left': AlignLeft, 'align-center': AlignCenter, 'align-right': AlignRight,
   save: Save, link: Link2, plus: Plus, 'add-media': ImagePlus, fit: Focus,
   help: CircleHelp, copy: Copy, trash: Trash2, repeat: Repeat2, play: Play, pause: Pause,
   restart: SkipBack, reload: RotateCw, 'sound-on': Volume2, 'sound-off': VolumeX,
@@ -24,6 +25,7 @@ const controls = {
   'hide-interface': PanelTopClose, 'show-interface': PanelTopOpen,
   search: Search, up: ChevronUp,
   organization: PanelsTopLeft, group: Group, ungroup: Ungroup,
+  section: SquareLetterS,
   'layer-front': BringToFront, 'layer-back': SendToBack,
   'motion-review': Clapperboard,
   'board-health': ShieldCheck,

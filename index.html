@@ -112,11 +112,34 @@
         <button class="ui-btn ui-btn--sm ui-btn--ghost loop-reset" data-action="loop-reset">Reset range</button>
       </div>
     </section>
+    <div class="ui-toolbar ui-popup selection-style" id="selection-style" role="group" aria-label="Format selection" hidden>
+      <div class="selection-style-group" id="selected-shape-style" role="group" aria-label="Shape style" hidden>
+        <button class="ui-btn ui-btn--sm ui-btn--ghost" type="button" id="selected-shape-picker" data-action="shape-picker" aria-haspopup="dialog" aria-label="Change shape" title="Change shape"><i data-icon="rectangle"></i><i data-icon="chevron"></i></button>
+        <button class="tool-color" type="button" id="selected-shape-fill" aria-label="Shape fill color" aria-haspopup="dialog" title="Shape fill color"></button>
+        <button class="tool-color" type="button" id="selected-shape-outline" aria-label="Shape outline color" aria-haspopup="dialog" title="Shape outline color"></button>
+        <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" type="button" data-action="shape-edit" aria-label="Edit shape style" title="Edit shape style"><i data-icon="shape-style"></i></button>
+        <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" type="button" id="selected-shape-label" data-action="note-edit" aria-label="Edit shape label" title="Edit shape label"><i data-icon="note"></i></button>
+      </div>
+      <div class="selection-style-group" id="selected-text-style" role="group" aria-label="Text style" hidden>
+        <button class="tool-color" type="button" id="selected-text-color" aria-label="Text color" aria-haspopup="dialog" title="Text color"></button>
+        <button class="tool-color" type="button" id="selected-note-fill" aria-label="Box color" aria-haspopup="dialog" title="Box color"></button>
+        <select class="ui-input ui-input--sm" id="selected-text-size" aria-label="Text size" title="Text size">
+          <option value="small">Small</option><option value="medium">Medium</option><option value="large">Large</option>
+        </select>
+        <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" type="button" id="selected-bold" data-action="text-bold" aria-label="Bold" title="Bold" aria-pressed="false"><i data-icon="bold"></i></button>
+        <div class="selection-align" role="group" aria-label="Text alignment">
+          <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" type="button" data-align="left" aria-label="Align left" title="Align left" aria-pressed="false"><i data-icon="align-left"></i></button>
+          <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" type="button" data-align="center" aria-label="Align center" title="Align center" aria-pressed="false"><i data-icon="align-center"></i></button>
+          <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" type="button" data-align="right" aria-label="Align right" title="Align right" aria-pressed="false"><i data-icon="align-right"></i></button>
+        </div>
+      </div>
+    </div>
     <nav id="tool-shelf" class="ui-toolbar ui-popup tool-shelf" aria-label="Canvas tools" tabindex="0" aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown Home">
       <div id="shelf-tools" class="ui-toolbar shelf-tools" role="toolbar" aria-label="Drawing and editing tools">
         <button id="ink-tool" type="button" class="ui-btn ui-btn--ghost tool" data-action="ink-tool" title="Pen (P)" aria-pressed="false" aria-controls="ink-options"><i data-icon="pen"></i><span>Pen</span></button>
         <button id="shape-tool" type="button" class="ui-btn ui-btn--ghost tool" data-action="shape-tool" title="Shape (S)" aria-pressed="false" aria-controls="shape-options"><i data-icon="shape"></i><span>Shape</span></button>
         <button id="text-tool" type="button" class="ui-btn ui-btn--ghost tool" data-action="note" title="Text note (T)" aria-pressed="false" aria-controls="text-options"><i data-icon="note"></i><span>Text</span></button>
+        <button id="section-tool" type="button" class="ui-btn ui-btn--ghost tool" data-action="section-tool" title="Section (Shift S)" aria-pressed="false"><i data-icon="section"></i><span>Section</span></button>
       </div>
       <div id="ink-options" class="ui-toolbar ui-popup tool-options" role="group" aria-label="Drawing options" hidden>
         <div id="ink-modes" class="tool-options-group" role="group" aria-label="Drawing tool">
@@ -138,14 +161,8 @@
         </div>
       </div>
       <div id="shape-options" class="ui-toolbar ui-popup tool-options" role="group" aria-label="Shape options" hidden>
-        <div class="tool-options-group" role="group" aria-label="Shape">
-          <button type="button" class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" data-action="shape" data-shape="rectangle" aria-pressed="true" aria-label="Rectangle" title="Rectangle"><i data-icon="rectangle"></i></button>
-          <button type="button" class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" data-action="shape" data-shape="ellipse" aria-pressed="false" aria-label="Ellipse" title="Ellipse"><i data-icon="ellipse"></i></button>
-          <button type="button" class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" data-action="shape" data-shape="arrow" aria-pressed="false" aria-label="Arrow" title="Arrow"><i data-icon="arrow"></i></button>
-        </div>
-        <div class="tool-options-group">
-          <button type="button" class="ui-btn ui-btn--sm ui-btn--ghost" data-action="shape-defaults"><i data-icon="shape-style"></i>Style</button>
-        </div>
+        <button type="button" class="ui-btn ui-btn--sm ui-btn--ghost" id="new-shape-picker" data-action="shape-picker" aria-haspopup="dialog" aria-label="Choose shape"><i data-icon="rectangle"></i><span>Rectangle</span><i data-icon="chevron"></i></button>
+        <button type="button" class="ui-btn ui-btn--sm ui-btn--ghost" data-action="shape-defaults"><i data-icon="shape-style"></i>Style</button>
       </div>
       <div id="text-options" class="ui-toolbar ui-popup tool-options" role="group" aria-label="Text options" hidden>
         <div class="tool-color-row"><span id="text-color-label">Text color</span><button class="tool-color" type="button" id="text-color" value="#f2f3eb" aria-labelledby="text-color-label" aria-haspopup="dialog"></button></div>
@@ -199,7 +216,7 @@
     <header><h2 id="organizer-title">Organize board</h2><button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" type="button" data-action="dialog-close" aria-label="Close organizer"><i data-icon="close"></i></button></header>
     <section>
       <h3>Sections</h3>
-      <button class="ui-btn ui-btn--sm ui-btn--outline" type="button" data-action="section-tool"><i data-icon="organization"></i>Draw section <kbd class="ui-kbd">Shift S</kbd></button>
+      <button class="ui-btn ui-btn--sm ui-btn--outline" type="button" data-action="section-tool"><i data-icon="section"></i>Draw section <kbd class="ui-kbd">Shift S</kbd></button>
       <ul class="board-tool-list" id="section-list"></ul>
     </section>
     <section>
@@ -374,6 +391,11 @@
       </div>
     </form>
   </dialog>
+  <div class="ui-popup shape-picker" id="shape-picker" popover role="dialog" aria-label="Choose a shape">
+    <input class="ui-input ui-input--sm" id="shape-search" type="search" placeholder="Find a shape" aria-label="Find a shape" autocomplete="off">
+    <div class="shape-grid" role="group" aria-label="Available shapes"></div>
+    <p id="shape-empty" hidden>No matching shapes</p>
+  </div>
   <div class="ui-popup status-menu" id="video-note-menu" popover role="group" aria-label="Video note actions"></div>
   <dialog class="ui-dialog" id="video-note-editor" aria-labelledby="video-note-title">
     <form id="video-note-form">
