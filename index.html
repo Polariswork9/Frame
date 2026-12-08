@@ -21,6 +21,8 @@
   <script src="board-health.js" defer></script>
   <script src="website-card.js" defer></script>
   <script src="color-picker.js" defer></script>
+  <script src="shortcuts.js" defer></script>
+  <script src="selection-export.js" defer></script>
   <script src="renderer.js" defer></script>
 </head>
 <body>
@@ -185,6 +187,7 @@
         <button class="ui-menu-item" id="capture-video-frame" type="button" data-action="video-snapshot" hidden><i data-icon="snapshot"></i>Capture frame</button>
         <button class="ui-menu-item" id="review-single-motion" type="button" data-action="motion-review" hidden><i data-icon="motion-review"></i>Motion Review</button>
         <button class="ui-menu-item" id="compress-video" type="button" data-action="compress" hidden><i data-icon="compress"></i>Compress video</button>
+        <button class="ui-menu-item" id="export-selection" type="button" data-action="export-selection" hidden><i data-icon="download"></i>Export selection…</button>
         <button class="ui-menu-item" id="export-image-png" type="button" data-action="image-export-png" hidden><i data-icon="download"></i>Export as PNG…</button>
         <button class="ui-menu-item" id="export-image-jpg" type="button" data-action="image-export-jpg" hidden><i data-icon="download"></i>Export as JPG…</button>
         <button class="ui-menu-item" id="group-selection" type="button" data-action="group" hidden><i data-icon="group"></i>Group <kbd class="ui-kbd menu-key" id="group-key">Ctrl G</kbd></button>
@@ -204,7 +207,7 @@
       <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" type="button" data-action="report-bug" title="Bug report (opens GitHub)" aria-label="Bug report"><i data-icon="bug"></i></button>
       <button class="ui-btn ui-btn--sm ui-btn--ghost" id="zoom" type="button" popovertarget="view-menu" title="View and zoom"><span class="ui-mono">100%</span><i data-icon="chevron"></i></button>
       <div class="ui-popup status-menu" id="view-menu" popover data-side="top" role="group" aria-label="View and zoom">
-        <button class="ui-menu-item" type="button" data-action="fit"><i data-icon="fit"></i>Fit board <kbd class="ui-kbd menu-key">F</kbd></button>
+        <button class="ui-menu-item" type="button" data-action="fit"><i data-icon="fit"></i>Fit board <kbd class="ui-kbd menu-key" id="fit-key">F</kbd></button>
         <button class="ui-menu-item" type="button" data-action="zoom-reset"><i data-icon="square"></i>Reset to 100%</button>
         <button class="ui-menu-item" type="button" data-action="zoom-in"><i data-icon="zoom-in"></i>Zoom in</button>
         <button class="ui-menu-item" type="button" data-action="zoom-out"><i data-icon="zoom-out"></i>Zoom out</button>
@@ -218,7 +221,7 @@
     <header><h2 id="organizer-title">Organize board</h2><button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" type="button" data-action="dialog-close" aria-label="Close organizer"><i data-icon="close"></i></button></header>
     <section>
       <h3>Sections</h3>
-      <button class="ui-btn ui-btn--sm ui-btn--outline" type="button" data-action="section-tool"><i data-icon="section"></i>Draw section <kbd class="ui-kbd">Shift S</kbd></button>
+      <button class="ui-btn ui-btn--sm ui-btn--outline" type="button" data-action="section-tool"><i data-icon="section"></i>Draw section <kbd class="ui-kbd" id="section-key">Shift S</kbd></button>
       <ul class="board-tool-list" id="section-list"></ul>
     </section>
     <section>
@@ -346,9 +349,15 @@
       </div>
     </form>
   </dialog>
-  <dialog class="ui-dialog" id="help">
-    <header><h2>Keyboard shortcuts</h2><button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost icon-button" data-action="dialog-close" title="Close" aria-label="Close"><i data-icon="close"></i></button></header>
-    <dl id="shortcuts"></dl>
+  <dialog class="ui-dialog" id="help" aria-labelledby="shortcuts-title">
+    <header class="ui-dialog-header"><h2 class="ui-dialog-title" id="shortcuts-title">Keyboard shortcuts</h2><button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" type="button" data-action="dialog-close" aria-label="Close keyboard shortcuts"><i data-icon="close"></i></button></header>
+    <div class="shortcut-filter">
+      <div class="ui-input-group"><i data-icon="search"></i><input id="shortcut-search" type="search" aria-label="Search shortcuts" placeholder="Search actions or keys…" autocomplete="off" autofocus></div>
+      <select class="ui-input" id="shortcut-category" aria-label="Shortcut category"><option value="">All categories</option></select>
+    </div>
+    <p class="ui-small ui-muted" id="shortcut-feedback" role="status" hidden></p>
+    <div id="shortcuts" tabindex="0" aria-label="Shortcut list"><p class="ui-small ui-muted" id="shortcut-empty" hidden>No matching shortcuts.</p></div>
+    <footer><button class="ui-btn ui-btn--sm ui-btn--outline" id="shortcut-reset-all" type="button">Reset all shortcuts</button></footer>
   </dialog>
   <dialog class="ui-dialog" id="shape-style" aria-labelledby="shape-style-title">
     <form id="shape-style-form">
@@ -377,7 +386,8 @@
   </dialog>
   <dialog class="ui-dialog" id="color-dialog" aria-labelledby="picker-title">
     <form id="color-form">
-      <header><h2 id="picker-title">Color</h2></header>
+      <header><h2 id="picker-title">Color</h2><button class="ui-btn ui-btn--sm ui-btn--ghost" id="picker-none" type="button" aria-describedby="picker-none-hint" hidden>None</button></header>
+      <p class="ui-small ui-muted" id="picker-none-hint" hidden></p>
       <button class="ui-color-area" id="picker-area" type="button" aria-label="Saturation and brightness. Use arrow keys to adjust." autofocus><span class="ui-color-thumb" aria-hidden="true"></span></button>
       <input class="ui-range ui-range--hue" id="picker-hue" type="range" min="0" max="359" aria-label="Hue">
       <div class="picker-value">
@@ -390,6 +400,22 @@
       <div class="editor-actions">
         <button class="ui-btn ui-btn--sm ui-btn--outline" id="picker-cancel" type="button">Cancel</button>
         <button class="ui-btn ui-btn--sm ui-btn--primary" id="picker-apply" type="submit">Apply</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog class="ui-dialog" id="selection-export-dialog" aria-labelledby="selection-export-title">
+    <form id="selection-export-form">
+      <header class="ui-dialog-header"><h2 class="ui-dialog-title" id="selection-export-title">Export selection</h2><button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" type="button" data-action="dialog-close" aria-label="Close export selection"><i data-icon="close"></i></button></header>
+      <p class="ui-small ui-muted" id="selection-export-size" role="status"></p>
+      <div class="selection-export-fields">
+        <label class="ui-field"><span class="ui-label">Padding</span><span class="ui-input-group"><input type="number" id="selection-export-padding" min="0" max="4096" step="1" value="0" required><span class="ui-input-group-text" aria-hidden="true">px</span></span></label>
+        <label class="ui-field"><span class="ui-label">Background</span><select class="ui-input" id="selection-export-background"><option value="transparent">Transparent</option><option value="white">White</option></select></label>
+        <label class="ui-field"><span class="ui-label">Format</span><select class="ui-input" id="selection-export-format"><option value="png">PNG</option><option value="jpg">JPG</option></select></label>
+      </div>
+      <p class="ui-small" id="selection-export-error" role="alert" hidden></p>
+      <div class="editor-actions">
+        <button class="ui-btn ui-btn--sm ui-btn--outline" type="button" data-action="dialog-close">Cancel</button>
+        <button class="ui-btn ui-btn--sm ui-btn--primary" id="selection-export-submit" type="submit"><i data-icon="download"></i>Export image</button>
       </div>
     </form>
   </dialog>

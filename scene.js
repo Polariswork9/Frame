@@ -92,8 +92,10 @@ function readScene(data, directory) {
     const media = item.type === 'drawing' ? readDrawing(item) : describeMedia(item.path, item.type, directory);
     if (!media) return [];
     const loopPairs = loopRanges(item.loopPairs);
+    const sourceUrl = webURL(item.sourceUrl)?.href;
     return [{
       ...media,
+      ...(sourceUrl && { sourceUrl }),
       x: Number.isFinite(item.x) ? item.x : 0,
       y: Number.isFinite(item.y) ? item.y : 0,
       width: Number.isFinite(item.width) && item.width > 0 ? item.width : null,

@@ -538,7 +538,8 @@ fn popup(window: &WebviewWindow, state: &Runtime, value: &Value) -> Result<(), S
             .text("save-as", "Save board as…")
             .separator()
             .text("organize", "Organize board…")
-            .text("board-health", "Board Health…");
+            .text("board-health", "Board Health…")
+            .text("help", "Keyboard shortcuts…");
         #[cfg(windows)]
         {
             menu = menu
@@ -570,6 +571,9 @@ fn popup(window: &WebviewWindow, state: &Runtime, value: &Value) -> Result<(), S
         if options["compress"].as_bool() == Some(true) {
             menu = menu.text("compress", "Compress video…");
         }
+        if options["exportSelection"].as_bool() == Some(true) {
+            menu = menu.text("export-selection", "Export selection…");
+        }
         if options["image"].as_bool() == Some(true) {
             menu = menu.text("palette", "Extract color palette…").item(
                 &SubmenuBuilder::new(window, "Export image")
@@ -579,11 +583,8 @@ fn popup(window: &WebviewWindow, state: &Runtime, value: &Value) -> Result<(), S
                     .map_err(err)?,
             );
         }
-        if options["pinterest"].as_bool() == Some(true) {
-            menu = menu.text("open-pin", "Open Pin on Pinterest");
-        }
-        if options["xPost"].as_bool() == Some(true) {
-            menu = menu.text("open-on-x", "Open on X");
+        if options["openOriginal"].as_bool() == Some(true) {
+            menu = menu.text("open-original", "Open original in browser");
         }
         if options["note"].as_bool() == Some(true) {
             menu = menu.text("note-edit", "Edit note…");

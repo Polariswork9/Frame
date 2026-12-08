@@ -395,6 +395,9 @@ pub fn items(
                     result["thumbnail"] = json!(thumbnail.as_str());
                 }
             }
+            if let Some(url) = entry["sourceUrl"].as_str().and_then(web_url) {
+                result["sourceUrl"] = json!(url.as_str());
+            }
             if matches!(kind, Some("text" | "drawing")) {
                 for field in ["textColor", "noteFill"] {
                     if let Some(color) = hex_color(&entry[field]) {

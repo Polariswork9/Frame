@@ -340,6 +340,11 @@ function start() {
       return { board, items, skipped: files.length - items.length - Number(Boolean(board)) };
     });
     handle('resolve-link', resolveMediaLink);
+    handle('open-website', link => {
+      const url = webURL(link);
+      if (!url) throw new Error('Enter a valid website URL.');
+      return shell.openExternal(url.href);
+    });
     handle('preview-tiktok', openTikTokPreview);
     handle('preview-tiktok-bounds', setTikTokPreviewBounds);
     handle('preview-tiktok-close', closeTikTokPreview);
@@ -385,6 +390,7 @@ function start() {
         command('Redo', 'redo', { enabled: options.canRedo === true }),
         divider, command('Save board', 'save'), command('Save board as…', 'save-as'),
         divider, command('Organize board…', 'organize'), command('Board Health…', 'board-health'),
+        command('Keyboard shortcuts…', 'help'),
       ];
       const itemMenu = [
         command('Paste', 'paste'),
@@ -393,6 +399,7 @@ function start() {
         command('Add media…', 'media'),
         command('Add link…', 'link'),
         command('Replace with link…', 'replace-link', { visible: options.replace === true }),
+        command('Open original in browser', 'open-original', { visible: options.openOriginal === true }),
         command('Add note…', 'note'),
         divider,
         command('Edit video loop…', 'trim', { visible: options.video === true }),

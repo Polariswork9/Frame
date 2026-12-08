@@ -15,6 +15,7 @@ contextBridge.exposeInMainWorld('frame', {
   selectMedia: () => invoke('select-media'),
   dropFiles: files => invoke('drop-files', files.map(file => webUtils.getPathForFile(file)).filter(Boolean)),
   resolveLink: (link, hint) => invoke('resolve-link', link, hint),
+  openWebsite: link => invoke('open-website', link),
   previewTikTok: (link, bounds) => invoke('preview-tiktok', link, bounds),
   resizeTikTokPreview: bounds => invoke('preview-tiktok-bounds', bounds),
   closeTikTokPreview: () => invoke('preview-tiktok-close'),

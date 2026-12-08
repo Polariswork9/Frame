@@ -8,6 +8,8 @@ function createFrameColorPicker(dialog, copyColor, pickScreenColor) {
   const hue = dialog.querySelector('#picker-hue');
   const hex = dialog.querySelector('#picker-hex');
   const applyButton = dialog.querySelector('#picker-apply');
+  const noneButton = dialog.querySelector('#picker-none');
+  const noneHint = dialog.querySelector('#picker-none-hint');
   const eyedropper = dialog.querySelector('#picker-eyedropper');
   const sampleStatus = dialog.querySelector('#picker-sample-status');
   eyedropper.hidden = !pickScreenColor && typeof window.EyeDropper !== 'function';
@@ -149,13 +151,13 @@ function createFrameColorPicker(dialog, copyColor, pickScreenColor) {
     place();
   }
 
-  function finish(commit) {
+  function finish(commit, selection = color) {
     if (!session) return;
     const { apply, cancel } = session;
     session = null;
     sampling?.abort();
     if (dialog.open) dialog.close();
-    if (commit) apply(color);
+    if (commit) apply(selection);
     else cancel?.();
   }
 
@@ -168,6 +170,7 @@ function createFrameColorPicker(dialog, copyColor, pickScreenColor) {
     }
   });
   dialog.querySelector('#picker-cancel').addEventListener('click', () => finish(false));
+  noneButton.addEventListener('click', () => finish(true, null));
   dialog.addEventListener('cancel', event => {
     event.preventDefault();
     if (sampling) sampling.abort();
@@ -194,6 +197,10 @@ function createFrameColorPicker(dialog, copyColor, pickScreenColor) {
       color = normalize(options.anchor.value) || '#000000';
       readHex(color);
       title.textContent = options.title;
+      noneButton.hidden = !options.none;
+      noneButton.disabled = Boolean(options.none?.reason);
+      noneHint.textContent = options.none?.reason || '';
+      noneHint.hidden = !options.none?.reason;
       sampleStatus.hidden = true;
       hex.value = color.toUpperCase();
       applyButton.disabled = false;

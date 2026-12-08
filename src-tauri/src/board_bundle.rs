@@ -307,11 +307,12 @@ mod tests {
         .unwrap();
         let board = destination.path().join("Portable.frame");
         let link = "https://www.youtube.com/watch?v=M7lc1UVf-VE";
+        let original = "https://x.com/example/status/1234567890123456789";
         save(
             &board,
             json!({"elements":[
-                {"type":"video","path":video,"videoNotes":[{"id":"1","time":0.25,"text":"Pose"}]},
-                {"type":"video","path":video}, {"type":"model","path":model},
+                {"type":"video","path":video,"sourceUrl":original,"videoNotes":[{"id":"1","time":0.25,"text":"Pose"}]},
+                {"type":"video","path":video,"sourceUrl":"file:///private.txt"}, {"type":"model","path":model},
                 {"type":"youtube","path":link}, {"type":"text","path":"Reference note"}
             ]}),
             &HashSet::from([video, model]),
@@ -333,6 +334,9 @@ mod tests {
         );
         assert_eq!(elements[3]["path"], link);
         assert_eq!(elements[4]["path"], "Reference note");
+        let reopened = crate::scene::items(&manifest, Some(&unpacked)).unwrap();
+        assert_eq!(reopened[0].0["sourceUrl"], original);
+        assert!(reopened[1].0.get("sourceUrl").is_none());
     }
 
     #[test]
